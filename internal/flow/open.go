@@ -1,0 +1,393 @@
+package flow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path"
+	"strings"
+	"time"
+
+	"strikecamp/internal/config"
+	"strikecamp/internal/host/hostgit"
+	"strikecamp/internal/host/podman"
+	"strikecamp/internal/host/review"
+	"strikecamp/internal/sandbox/staging"
+	"strikecamp/internal/sanitize"
+)
+
+// OpenOptions: UI answers prompts (config approval, exit flow); Shell
+// attaches an interactive shell and runs the exit flow when it ends.
+type OpenOptions struct {
+	UI    UI
+	Shell bool
+	// Code opens VS Code's window beside the shell, if the VS Code sidecar
+	// runs (your VS Code settings are on the dotfiles list). It closes
+	// when the shell ends.
+	Code bool
+	// CodeBrowser and CodeExtra pass through to the window (tests).
+	CodeBrowser string
+	CodeExtra   []string
+}
+
+// Open approves the repo's dev container config if it changed, starts the
+// proxy, staging, dev container and services, clones into a fresh work
+// volume when the project was closed, and runs the config's commands.
+func Open(ctx context.Context, name string, o OpenOptions) error {
+	s, err := load(name)
+	if err != nil {
+		return err
+	}
+	p := s.p
+	ui := o.UI
+	header(ui, "⛺", "Opening "+p.Name)
+	// Read the config from the remote's current default branch: a closed
+	// project's bare repo is rebuilt from it; otherwise fetch. Offline, the
+	// last fetched copy is used.
+	if p.IsClosed() {
+		pr := step(ui, "Restoring from "+p.Remote)
+		err := p.EnsureBare(ctx)
+		pr.Done(err)
+		if err != nil {
+			return err
+		}
+		s.fetched = true
+	} else {
+		pr := step(ui, "Fetching "+p.Remote)
+		if err := s.fetchRemote(ctx); err != nil {
+			pr.DoneWith("offline; using the last fetch", nil)
+			review.WarnOn(ui, fmt.Sprintf("couldn't fetch: %v", err))
+		} else {
+			pr.Done(nil)
+			s.fetched = true
+		}
+	}
+	if err := s.approve(ctx, ui); err != nil {
+		return err
+	}
+	plan := &s.approved().Plan
+	if err := run1(ui, "Syncing the staging server", func() error { return s.seedStaging(ctx) }); err != nil {
+		return err
+	}
+	if err := run1(ui, "Preparing volumes", func() error {
+		if err := podman.EnsureVolume(ctx, p.WorkVolume(), p.Name, podman.RoleWork); err != nil {
+			return err
+		}
+		return s.ensureDataVolumes(ctx)
+	}); err != nil {
+		return err
+	}
+	if err := s.suggestKits(ctx, ui); err != nil {
+		return err
+	}
+	allow := s.allowlist()
+	proxyNote := "no internet"
+	if len(allow) > 0 {
+		proxyNote = fmt.Sprintf("%d %s allowed", len(allow), plural(len(allow), "domain", "domains"))
+	}
+	pr := step(ui, "Starting the egress proxy")
+	if err := s.ensureProxy(ctx); err != nil {
+		pr.Done(err)
+		return fmt.Errorf("proxy: %w", err)
+	}
+	pr.DoneWith(proxyNote, nil)
+	var image string
+	imgTitle := "Getting the dev image"
+	if plan.Dev.Build != nil {
+		imgTitle = "Building the dev image"
+	}
+	if err := run1(ui, imgTitle, func() (err error) { image, err = s.imageFor(ctx, &plan.Dev); return }); err != nil {
+		return err
+	}
+	image = s.addPersonal(ctx, ui, image)
+	image = s.addKits(ctx, ui, image)
+	svcs := plan.ServiceNames()
+	u := s.shellUser()
+	if err := run1(ui, "Starting the dev container", func() error {
+		create := func() error {
+			return s.ensureContainer(ctx, shellArgs(p, image, &plan.Dev, svcs, u), image,
+				containerVolumes(p, &plan.Dev, true), containerEnv(p, &plan.Dev, svcs))
+		}
+		if err := create(); err != nil {
+			return err
+		}
+		if err := startPorts(ctx, p, p.ShellName(), create); err != nil {
+			return err
+		}
+		return s.setupUser(ctx, u)
+	}); err != nil {
+		return err
+	}
+	var cloned bool
+	pr = step(ui, "Checking out the repo")
+	cloned, err = s.cloneIfNeeded(ctx)
+	if err != nil {
+		pr.Done(err)
+		return err
+	}
+	if cloned {
+		pr.DoneWith("fresh clone in "+config.Workspace, nil)
+	} else {
+		pr.DoneWith("kept from last time", nil)
+	}
+	s.copyConfigs(ctx, ui)
+	s.codeStep(ctx, ui, image)
+	// Services start after the clone: they may mount repo directories.
+	if len(svcs) > 0 {
+		if err := run1(ui, "Starting services: "+strings.Join(svcs, ", "), func() error { return s.startServices(ctx) }); err != nil {
+			return err
+		}
+	}
+	if cloned {
+		s.runLifecycle(ctx, ui, "create", plan.Create)
+	}
+	s.runLifecycle(ctx, ui, "start", plan.Start)
+	s.readyBanner(ctx, ui, o.Shell)
+	if !o.Shell {
+		return nil
+	}
+	stopCode := s.openCodeWindow(ctx, ui, o)
+	code, quick, dropped := s.shell(ctx, false)
+	if quick && code != 0 && code != 130 && ctx.Err() == nil {
+		// The shell died as it started: almost always a startup file
+		// (exec of a missing program, set -e, exit). Don't treat it as
+		// the user leaving.
+		review.WarnOn(ui, fmt.Sprintf("your shell closed as it started (exit status %d); a startup file such as ~/.bashrc probably ran something the dev image doesn't have", code))
+		if ok, err := ui.Confirm("Open a plain shell without your startup files?", true); err != nil {
+			return err
+		} else if ok {
+			_, _, d := s.shell(ctx, true)
+			dropped += d
+		}
+	}
+	stopCode()
+	if dropped > 0 {
+		review.WarnOn(ui, fmt.Sprintf("camp blocked %d terminal control %s from the container (clipboard, links, terminal queries)", dropped, plural(int(dropped), "sequence", "sequences")))
+	}
+
+	header(ui, "⛺", "Leaving "+p.Name)
+	switch choice, err := leaveChoice(ui, p.Name); {
+	case err != nil:
+		return err
+	case choice == leaveKeep:
+		s.stopAll(ctx)
+		info(ui, "kept "+p.Name+" (stopped); camp open "+p.Name+" continues it, camp close "+p.Name+" saves it, camp discard "+p.Name+" throws it away")
+		return nil
+	case choice == leaveDiscard:
+		return Discard(ctx, name, DiscardOptions{UI: ui})
+	}
+	return CloseAndReport(ctx, name, ui)
+}
+
+const (
+	leaveSave = iota
+	leaveKeep
+	leaveDiscard
+)
+
+// leaveChoice asks what to do with the project as the shell ends: an
+// arrow-key menu on a terminal, else the save question.
+func leaveChoice(ui UI, name string) (int, error) {
+	if m, ok := ui.(interface {
+		Select(string, []review.MenuItem, int) (int, error)
+		Interactive() bool
+	}); ok && m.Interactive() {
+		i, err := m.Select("  ", []review.MenuItem{
+			{Key: "Save", Note: "review and push your work, then free the disk"},
+			{Key: "Keep", Note: "leave it on disk, stopped, to continue later"},
+			{Key: "Discard", Note: "throw away what isn't pushed, then free the disk"},
+		}, leaveSave)
+		if errors.Is(err, review.ErrCancelled) {
+			return leaveKeep, nil // q or Ctrl-C: the safe choice
+		}
+		return i, err
+	}
+	ok, err := ui.Confirm("Save "+name+" (review and push) and delete it from disk?", true)
+	if err != nil || ok {
+		return leaveSave, err
+	}
+	return leaveKeep, nil
+}
+
+// shellQuick is how soon an exit counts as the shell failing to start.
+const shellQuick = 5 * time.Second
+
+// shell attaches an interactive shell in the dev container and returns its
+// exit status, whether it ended within shellQuick, and how many terminal
+// sequences the output filter dropped. plain skips startup files.
+func (s *session) shell(ctx context.Context, plain bool) (int, bool, int64) {
+	args := append(podman.GlobalArgs(), "exec", "-it", "--workdir", config.Workspace, "--env", "STRIKECAMP=1")
+	for _, kv := range hostShellEnv() {
+		args = append(args, "--env", kv)
+	}
+	login := "bash"
+	if u := s.shellUser(); u != nil {
+		login = u.Shell
+	}
+	args = append(args, "--env", "CAMP_SHELL="+login)
+	args = append(args, s.execUser()...)
+	// Your login shell if the image has it, else bash, else sh.
+	script := `[ -r ` + summaryFile + ` ] && cat ` + summaryFile + ` && echo; for s in "$CAMP_SHELL" bash; do p=$(command -v "$s") && export SHELL="$p" && exec "$p" -l; done; exec sh -l`
+	if plain {
+		script = "command -v bash >/dev/null && exec bash --noprofile --norc || exec sh"
+	}
+	args = append(args, s.p.ShellName(), "sh", "-c", script)
+	if fi, err := os.Stdout.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 && !plain {
+		// A clean screen for the shell; camp's progress stays in scrollback.
+		os.Stdout.WriteString("\x1b[H\x1b[2J")
+	}
+	cmd := exec.CommandContext(ctx, "podman", args...)
+	// Output goes through a filter that drops terminal sequences a
+	// malicious program could abuse (clipboard, links, queries). Window
+	// size still reaches the container: podman reads it from stdin.
+	term := sanitize.NewTerm(os.Stdout)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, term, term
+	start := time.Now()
+	err := cmd.Run() // the shell's exit status is the user's, not ours
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		code = -1
+	}
+	return code, time.Since(start) < shellQuick, term.Dropped()
+}
+
+// run1 runs f as one step.
+func run1(ui UI, title string, f func() error) error {
+	pr := step(ui, title)
+	err := f()
+	pr.Done(err)
+	return err
+}
+
+// header prints a section title.
+func header(ui UI, icon, title string) {
+	if h, ok := ui.(interface{ Header(icon, title string) }); ok {
+		h.Header(icon, title)
+	}
+}
+
+// readyBanner says the project is up, with its ports and how to leave.
+func (s *session) readyBanner(ctx context.Context, ui UI, shell bool) {
+	if ui == nil {
+		return
+	}
+	var lines []string
+	names := []string{s.p.ShellName()}
+	for _, svc := range s.approved().Plan.ServiceNames() {
+		names = append(names, s.p.ServiceName(svc))
+	}
+	n := 0
+	for _, c := range names {
+		out, err := podman.Run(ctx, "port", c)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+			cport, hostPart, ok := strings.Cut(l, " -> ")
+			host, hport, err := net.SplitHostPort(strings.TrimSpace(hostPart))
+			if !ok || err != nil || host != "127.0.0.1" {
+				continue
+			}
+			who := ""
+			if c != s.p.ShellName() {
+				who = " (" + strings.TrimPrefix(c, s.p.ServiceName("")) + ")"
+			}
+			lines = append(lines, fmt.Sprintf("port %s%s → http://127.0.0.1:%s", strings.TrimSuffix(cport, "/tcp"), who, hport))
+			n++
+		}
+	}
+	if n > 0 {
+		lines = append(lines, "camp browse "+s.p.Name+" opens them in a throwaway browser profile")
+	}
+	if ok, _ := podman.Running(ctx, s.p.Sidecar("code").SidecarName()); ok {
+		lines = append(lines, "VS Code: its own window (camp code "+s.p.Name+" reopens it)")
+	}
+	if shell {
+		if wip, _ := s.g.RevParse(ctx, hostgit.RemoteRefs+"heads/"+s.p.WIPBranch()); wip != "" {
+			lines = append(lines, "work saved by a previous exit is on "+s.p.WIPBranch()+": git switch "+s.p.WIPBranch())
+		}
+		lines = append(lines, "exit the shell to save, keep or discard it")
+	}
+	if r, ok := ui.(interface {
+		Ready(title, ref string, s *hostgit.Summary, lines []string)
+	}); ok {
+		// Summarized on the host from the bare repo (the commit opened),
+		// never from the volume. With a shell it goes into the container,
+		// which prints it as the shell starts; otherwise it's shown here.
+		var sum *hostgit.Summary
+		ref := ""
+		if s.rev != "" {
+			sum, _ = s.g.Summarize(ctx, s.rev, 3)
+			ref = s.p.Branch + " @ " + s.rev[:7]
+		}
+		// With a shell, all of it goes into the container, which prints it
+		// on the cleared screen as the shell starts.
+		if shell && s.putSummary(ctx, ui, ref, sum, lines) {
+			return
+		}
+		r.Ready(s.p.Name+" is ready", ref, sum, lines)
+		return
+	}
+	if b, ok := ui.(interface {
+		Banner(title string, lines []string)
+	}); ok {
+		b.Banner(s.p.Name+" is ready", lines)
+		return
+	}
+	ui.Say(s.p.Name + " is ready")
+}
+
+// cloneIfNeeded clones staging into a fresh work volume, as the shell user.
+// This runs git inside the project container, where the project's git lives.
+func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
+	p := s.p
+	if _, err := podman.Run(ctx, "exec", p.ShellName(), "test", "-e", config.Workspace); err == nil {
+		return false, nil
+	}
+	owner := ""
+	if u := s.execUser(); u != nil {
+		owner = u[1]
+	} else if hu := s.shellUser(); hu != nil {
+		owner = fmt.Sprintf("%d:%d", hu.UID, hu.GID)
+	}
+	if owner != "" {
+		if _, err := podman.Run(ctx, "exec", "--user", "0", p.ShellName(), "chown", owner, "/work"); err != nil {
+			return false, fmt.Errorf("give /work to %s: %w", owner, err)
+		}
+	}
+	tok, err := p.Token()
+	if err != nil {
+		return false, err
+	}
+	args := append([]string{"exec"}, s.execUser()...)
+	args = append(args, p.ShellName(), "git", "clone", "--quiet", staging.ContainerURL(p.StagingName(), tok), config.Workspace)
+	if _, err := podman.Run(ctx, args...); err != nil {
+		return false, fmt.Errorf("clone into work volume: %w", err)
+	}
+	return true, nil
+}
+
+// summaryFile is where the dev shell finds the project summary.
+const summaryFile = "/etc/camp/summary"
+
+// putSummary writes the summary, rendered for the user's terminal, into
+// the dev container for the shell to print. It reports success.
+func (s *session) putSummary(ctx context.Context, ui UI, ref string, sum *hostgit.Summary, lines []string) bool {
+	st, width := review.Style{}, 80
+	if t, ok := ui.(interface {
+		Style() review.Style
+		Width() int
+	}); ok {
+		st, width = t.Style(), t.Width()
+	}
+	text := review.RenderSummary(st, width, s.p.Name, ref, sum, lines)
+	_, err := podman.RunInput(ctx, strings.NewReader(text), "exec", "-i", "--user", "0", s.p.ShellName(),
+		"sh", "-c", "mkdir -p "+path.Dir(summaryFile)+" && cat > "+summaryFile+" && chmod 644 "+summaryFile)
+	return err == nil
+}

@@ -1,0 +1,149 @@
+# Strikecamp
+
+`camp` runs each dev project in a disposable rootless Podman container so a
+malicious dependency can't steal host credentials or push code without
+approval. It limits damage; it doesn't detect malware.
+
+## Current phase
+
+All planned phases done, awaiting review: repo and storage
+(`docs/storage-design.md`), egress proxy (`docs/proxy.md`), Dev Containers +
+Compose config (`docs/devcontainer.md`), full isolation: throwaway browser
+profile via `camp browse` and the shell output filter (`docs/isolation.md`),
+project creation: templates, gh remotes, allowlist presets, your identity
+and user in the container, `camp setup` profiles and `camp clean`
+(`docs/projects.md`).
+No app secrets in containers.
+
+## Security rules (never weaken these to make something work: stop and ask)
+
+1. Treat everything in the container and volumes as hostile, including git
+   config, hooks and its own status reports.
+2. Never give a container or image build the home folder, SSH agent, host env
+   vars, Podman socket or any host credentials. Only exception: the
+   auto-generated token scoped to that project's local staging server (the
+   project container gets the token; the staging container gets only its
+   SHA-256). Personal configs on the dotfiles list (`~/.config/strikecamp/
+   dotfiles`) are copied, never mounted, into the dev container's home at
+   open; never back. Files that look like secrets, the deny list (keys,
+   tokens, logins, `~/.claude.json`, credentials) and links leaving home or
+   into denied folders are skipped. Also copied: your git identity and a
+   fixed list of harmless global git settings (never credential helpers,
+   url rewrites, signing keys, includes, hooks or ssh commands), and, at
+   shell start only, a fixed list of harmless variables (LANG, LC_*, TZ,
+   EDITOR, VISUAL, COLORTERM, TERM). The dev shell runs as your name and
+   UID (keep-id) with sudo, so it alone drops no-new-privileges; its root
+   is a subordinate ID on the host. Never host folders or host programs.
+3. Never run host git inside the project volume. The host keeps a bare repo;
+   commits come in from the project's staging server (over 127.0.0.1) with
+   fsck, in a scrubbed git environment with hooks off.
+4. The push destination is fixed on the host when the project is created
+   (`camp new`, or `camp open <git-url>`); every project has one. `--create`
+   makes it with `gh` on the host; gh's token never reaches a container. Push only the
+   exact approved commit hash, with a lease on the reviewed remote commit.
+   Highlight CI workflow changes. Strip terminal control codes from displayed
+   output.
+5. Outbound traffic, including builds, only through the project's
+   domain-allowlist proxy (host names only, public addresses only, ports
+   443/80). No direct IP or DNS route. Only the proxy joins the egress network.
+   The personal package layer builds through its own short-lived proxy that
+   allows only fixed hosts: package mirrors, plus GitHub when it installs
+   starship or your lazy.nvim plugins, plus VS Code's download host when
+   it installs VS Code (all release downloads pinned by SHA-256). A
+   project's language tools (`camp tools`) build the same way, through a
+   proxy that allows only the package mirrors. The VS
+   Code sidecar has its own proxy: the project's allowlist plus VS Code's
+   update and marketplace hosts.
+6. Publish ports on 127.0.0.1 only (the VS Code sidecar's also needs a
+   random token kept on the host). `camp browse` uses a throwaway profile
+   whose only direct route is the project's own ports; everything else goes
+   through the project's proxy.
+7. Read the repo's dev container config on the host from the bare repo,
+   never the volume. Keep the approved plan on the host; if the repo's copy
+   changes, show the diff and ask before applying it (camp's own first
+   commit, e.g. a template, made on the host, isn't asked about). Never run
+   `initializeCommand` or read the host env for `${localEnv}`/compose vars.
+8. Pin images by digest. Share no volumes or writable caches between projects.
+   Only shared build: the personal package layer, a read-only image camp
+   builds from its own recipe (never repo content) on a pinned base, owned
+   by `_personal` (no project's `done` deletes it). A project's built dev
+   image and its language tools image are its own (never shared) and stay
+   through `close` until `done`.
+9. `done` inspects volumes from a fresh container (project's pinned image,
+   read-only mount, no network) that never reads the repo's git config;
+   checks uncommitted, untracked, ignored, stashed and hidden files, unpushed
+   commits on all refs (vs the actual remote, and staging) and data volumes.
+   Any failed or unclear check means refuse to delete.
+
+## Layout
+
+```
+cmd/camp/            CLI (cobra), one file per command; prompt.go draws
+                     the wizards (new, setup)
+internal/host/       runs on the host: run (processes), hostgit, podman,
+                     project (host config), review (diff review, prompts,
+                     colors and progress steps),
+                     browser (throwaway profile), sshmux (one SSH
+                     auth per camp process, for security keys),
+                     dotfiles (personal configs to copy in, filtered
+                     .gitconfig), gh (creates remotes), templates
+                     (starter projects), project also has presets.go
+                     (allowlist presets) and hostuser.go
+internal/sandbox/    runs in containers, plus parsers for their output:
+                     staging (git server), proxy (egress allowlist),
+                     checks (done's script + parser), wip
+internal/config/     devcontainer.json + compose -> Plan (pure; parses
+                     untrusted repo files, no host access)
+internal/flow/       the commands: open, push, close, done, clean; personal
+                     package layer (personal.go); setup bundles and
+                     checks (setup.go); host package import (hostpkgs.go)
+internal/validate/   names, branches, image pins, hashes
+internal/sanitize/   terminal-safe output; Term filters the live shell
+test/integration/    Podman tests (build tag `integration`)
+```
+
+`sandbox` must never import `host` or `flow` (enforced by a test).
+
+## Code rules
+
+- Standard library where practical; the CLI uses cobra. Ask before adding other
+  dependencies. Call podman and git with argument lists, never a shell string.
+- Label every Podman resource (`strikecamp.managed=1`, `strikecamp.project=<name>`);
+  delete only resources with this project's labels. Never prune or reset.
+- Tests use temp dirs, local bare repos as remotes and fake credentials. Never
+  read real credentials or touch real remotes.
+
+## Commands
+
+`camp setup` (defaults: checks, OS, profile bundles; runs on first use),
+`camp clean [--dry-run] [--force]` (every project, as done would; reports space freed),
+`camp completion install` (tab completion for bash/zsh/fish; setup offers it),
+`camp new` (prompts: remote, name, template, OS), `camp new <name>` (prompts, name filled in),
+`camp new <name> --create [--template rust]` (GitHub repo via gh, no prompts),
+`camp discard <name>` (throw away unpushed work and free the disk; asks
+you to type the name; the remote is untouched),
+`camp tools <name> [rust go …]` (a language's toolchain and language server
+in the project's image, its VS Code extensions, its registry; `camp open`
+offers them when it sees Cargo.toml, go.mod… ; catalog in
+`internal/host/project/kits.go`),
+`camp new <git-url>` and `camp open <git-url>` (create from the URL, named
+after the repo or `--name`), `camp open|push|close|done <name>`,
+`camp allow`, `camp netlog`, `camp browse`, `camp code <name>` (VS Code in
+the browser, from a sidecar container; `internal/flow/vscode.go`), `camp os <name> [os]` (show or
+switch a project's base image; a repo devcontainer.json naming one wins). `--os` picks the base image
+(Toolbx Fedora/Ubuntu/Debian/Arch or Dev Containers Ubuntu/Debian; catalog
+in `internal/host/project/os.go`; default: the host's distro);
+`~/.config/strikecamp/packages` lists your extra packages, and
+`camp packages import` adds what you `dnf install`ed on the host.
+`camp allow <name> rust` takes presets (`internal/host/project/presets.go`);
+`camp open` offers them when it sees Cargo.toml, go.mod, package.json….
+Templates: blank, rust, go, node, python (`internal/host/templates`).
+
+## Build and test
+
+```
+make build              # static binary at bin/camp (CGO_ENABLED=0; required)
+make test               # unit tests, no Podman
+make test-integration   # Podman tests (-tags integration), ~4 min
+STRIKECAMP_DEBUG=1 bin/camp ...   # log every podman/git call with timing
+```

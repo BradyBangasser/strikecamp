@@ -1,0 +1,69 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"strikecamp/internal/flow"
+	"strikecamp/internal/host/project"
+	"strikecamp/internal/validate"
+)
+
+func openCmd() *cobra.Command {
+	var noShell, noCode bool
+	var name, osKey string
+	c := &cobra.Command{
+		Use:   "open <name | git-url>",
+		Short: "Start a project and open a shell (creates it from a git URL)",
+		Long: `Start a project and open a shell in it. Given a git URL instead of a name,
+camp creates the project first (named after the repo, or --name), or opens the
+existing project that already pushes to that URL.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target := args[0]
+			if validate.IsRemoteURL(target) {
+				n, err := projectForURL(cmd, target, name, osKey)
+				if err != nil {
+					return err
+				}
+				target = n
+			} else if name != "" || osKey != "" {
+				return fmt.Errorf("--name and --os only apply when opening a git URL")
+			}
+			return flow.Open(cmd.Context(), target, flow.OpenOptions{UI: term, Shell: !noShell, Code: !noCode})
+		},
+	}
+	c.Flags().BoolVar(&noCode, "no-code", false, "don't open VS Code's window (it opens with the shell when your VS Code settings are on the dotfiles list)")
+	c.Flags().BoolVar(&noShell, "no-shell", false, "start everything but don't attach a shell (no exit flow); config changes are still shown for approval")
+	c.Flags().StringVar(&name, "name", "", "project name when opening a git URL (default: from the URL)")
+	c.Flags().StringVar(&osKey, "os", "", "when creating from a git URL: "+osFlagHelp())
+	return c
+}
+
+// projectForURL returns the project for url, creating it if needed.
+func projectForURL(cmd *cobra.Command, url, name, osKey string) (string, error) {
+	if name == "" {
+		if name = validate.NameFromRemote(url); name == "" {
+			return "", fmt.Errorf("can't make a project name from %s; pass --name", url)
+		}
+	}
+	if project.Exists(name) {
+		p, err := project.Load(name)
+		if err != nil {
+			return "", err
+		}
+		if p.Remote != url {
+			return "", fmt.Errorf("camp %s already exists and pushes to %s, not %s; pass --name to create another", name, p.Remote, url)
+		}
+		return name, nil
+	}
+	if err := firstRun(cmd.Context()); err != nil {
+		return "", err
+	}
+	p, err := create(cmd.Context(), project.NewOptions{Name: name, Remote: url, OS: osKey}, ghOptions{})
+	if err != nil {
+		return "", err
+	}
+	return p.Name, nil
+}

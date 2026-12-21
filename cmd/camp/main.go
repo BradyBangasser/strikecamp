@@ -1,0 +1,84 @@
+// Command camp runs each dev project in a disposable rootless Podman
+// container. See CLAUDE.md for the security rules.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"strikecamp/internal/flow"
+	"strikecamp/internal/host/hostgit"
+	"strikecamp/internal/host/review"
+	"strikecamp/internal/host/sshmux"
+)
+
+func main() { os.Exit(run()) }
+
+func run() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// One SSH authentication per camp process (one security-key touch),
+	// shared by every git call to the remote; closed when camp exits.
+	// Not for the hidden commands, which run inside containers.
+	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "_") {
+		ssh := &sshmux.Manager{Base: sshmux.BaseCommand(hostgit.UserSSHCommand(ctx)), Notice: os.Stderr, Pause: term.Pause}
+		hostgit.RemoteAuth = ssh.Env
+		defer ssh.Close()
+	}
+	if err := newRoot().ExecuteContext(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "camp:", err)
+		return 1
+	}
+	return 0
+}
+
+func newRoot() *cobra.Command {
+	cobra.EnableCommandSorting = false // in the order you use them
+	root := &cobra.Command{
+		Use:   "camp",
+		Short: "Run each dev project in a disposable rootless Podman sandbox",
+		Long: `camp runs each project in a disposable rootless Podman container so a
+malicious dependency can't steal your credentials or push code without your
+approval. It limits damage; it doesn't detect malware.
+
+Start with camp new (or camp open <git-url>). camp setup sets your defaults.`,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.AddGroup(&cobra.Group{ID: "projects", Title: "Projects:"},
+		&cobra.Group{ID: "settings", Title: "Settings:"},
+		&cobra.Group{ID: "tools", Title: "Tools:"})
+	add := func(group string, cmds ...*cobra.Command) {
+		for _, c := range cmds {
+			c.GroupID = group
+			root.AddCommand(c)
+		}
+	}
+	add("projects", newCmd(), openCmd(), pushCmd(), closeCmd(), discardCmd(), doneCmd(), cleanCmd())
+	add("settings", setupCmd(), osCmd(), allowCmd(), toolsCmd(), packagesCmd())
+	add("tools", codeCmd(), browseCmd(), netlogCmd())
+	root.AddCommand(stagingServeCmd(), proxyServeCmd())
+	root.SetHelpCommandGroupID("tools")
+	root.SetCompletionCommandGroupID("tools")
+	root.InitDefaultCompletionCmd()
+	if comp, _, err := root.Find([]string{"completion"}); err == nil && comp != root {
+		comp.Short = "Tab completion: camp completion install sets it up"
+		comp.Long = "camp completion install puts camp's completion where your shell loads it.\n" +
+			"The other subcommands print the script, to place it yourself."
+		comp.AddCommand(completionInstallCmd(root))
+	}
+	addCompletions(root)
+	return root
+}
+
+// term is the one terminal for the whole process, so typed-ahead input is
+// never split between two readers.
+var term = review.NewTerminal(os.Stdin, os.Stdout)
+
+func terminal() flow.UI { return term }
