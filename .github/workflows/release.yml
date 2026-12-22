@@ -62,16 +62,8 @@ jobs:
           echo "$latest -> $tag ($bump)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  build:
-    needs: version
+  test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - { goos: linux, goarch: amd64 }
-          - { goos: linux, goarch: arm64 }
-          - { goos: darwin, goarch: arm64 } # Apple Silicon Macs
-          - { goos: windows, goarch: amd64, ext: .exe }
     steps:
       - uses: actions/checkout@v7
 
@@ -79,16 +71,57 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Unit tests only: the Podman tests (-tags integration) need rootless
+      # Podman and run locally (make test-integration).
+      - name: Vet and unit tests
+        run: make test
+
+  build:
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 } # also Windows, inside WSL2
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: arm64 } # Apple Silicon Macs
+        # No native Windows build: camp runs inside WSL2 there.
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The macOS binary embeds a static Linux arm64 build of camp, which its
+      # containers run (internal/flow/serverbin_darwin.go).
+      - name: Build the embedded Linux binary (macOS)
+        if: matrix.goos == 'darwin'
+        env:
+          GOOS: linux
+          GOARCH: arm64
+          CGO_ENABLED: 0
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
+            -o internal/flow/camp-linux-arm64 "$MAIN_PACKAGE"
+
+      - name: Vet
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: go vet ./...
+
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
           TAG: ${{ needs.version.outputs.tag }}
-          EXT: ${{ matrix.ext }}
         run: |
           go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
-            -o "dist/${APP_NAME}_${TAG}_${GOOS}_${GOARCH}${EXT}" "$MAIN_PACKAGE"
+            -o "dist/${APP_NAME}_${TAG}_${GOOS}_${GOARCH}" "$MAIN_PACKAGE"
 
       - uses: actions/upload-artifact@v7
         with:

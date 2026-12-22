@@ -3,6 +3,7 @@ package project
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -20,7 +21,22 @@ type OS struct {
 // OSes are the choices, the default first. Toolbx images are made for
 // interactive work (shell defaults, colors, man pages, sudo); Dev
 // Containers images are the devcontainer.json standard (user vscode).
-var OSes = []OS{
+var OSes = forArch(allOSes, runtime.GOARCH)
+
+// x86Only are images with no arm64 build.
+var x86Only = map[string]bool{"arch": true}
+
+func forArch(all []OS, arch string) []OS {
+	var out []OS
+	for _, o := range all {
+		if arch == "amd64" || !x86Only[o.Key] {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+var allOSes = []OS{
 	{"fedora", "Fedora 45", "Toolbx", "registry.fedoraproject.org/fedora-toolbox@sha256:10cd3eb097ffab8f527f9a3ccb2190b4537063856d10b8864644f6b0896bf372", "", "fedora"},
 	{"ubuntu", "Ubuntu 24.04", "Toolbx", "quay.io/toolbx/ubuntu-toolbox@sha256:9639e52d7df33ba2e1eed97d2469e9b5af47266ff3f5b0cf9fc6319899e4a76e", "", "ubuntu"},
 	{"debian", "Debian 12", "Toolbx", "quay.io/toolbx-images/debian-toolbox@sha256:463a5c740ed90a4d2cd54d9876c4048e064aec870879771592cb9a4140dc23c7", "", "debian"},

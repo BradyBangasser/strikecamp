@@ -93,7 +93,7 @@ func vscodeWanted() bool {
 	for _, e := range list {
 		rel := strings.TrimPrefix(e, "~/")
 		if strings.HasPrefix(rel, ".config/Code/User") {
-			if _, err := os.Stat(filepath.Join(home, rel)); err == nil {
+			if _, err := os.Stat(filepath.Join(home, dotfiles.SourceRel(rel))); err == nil {
 				return true
 			}
 		}

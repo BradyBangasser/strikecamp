@@ -42,6 +42,9 @@ func run() int {
 	return 0
 }
 
+// version is set at release build time (-ldflags "-X main.version=v1.2.3").
+var version = "dev"
+
 func newRoot() *cobra.Command {
 	cobra.EnableCommandSorting = false // in the order you use them
 	root := &cobra.Command{
@@ -52,6 +55,7 @@ malicious dependency can't steal your credentials or push code without your
 approval. It limits damage; it doesn't detect malware.
 
 Start with camp new (or camp open <git-url>). camp setup sets your defaults.`,
+		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

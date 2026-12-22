@@ -169,6 +169,13 @@ func Uninstall(ctx context.Context, o UninstallOptions) (*UninstallResult, error
 			res.Leftover = append(res.Leftover, string(kind)+" "+name)
 		}
 	}
+	if podman.Remote() {
+		// macOS: camp's own VM (and the images in it) goes too.
+		if err := podman.RemoveMachine(ctx); err != nil {
+			return res, err
+		}
+		res.Removed = append(res.Removed, "camp's VM ("+podman.MachineName+")")
+	}
 	dirs := []func() (string, error){project.StateRoot}
 	if o.Purge {
 		dirs = append(dirs, project.ConfigDir)

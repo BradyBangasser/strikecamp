@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -380,6 +381,24 @@ func (c *collector) resolve(rel string) (string, fs.FileInfo, string) {
 	return real, fi, ""
 }
 
+// macSources: where macOS keeps what Linux keeps under ~/.config (the
+// container gets the Linux path).
+var macSources = map[string]string{".config/Code/User": "Library/Application Support/Code/User"}
+
+// SourceRel is where rel (a path in the container's home) is read from
+// in your home on this host.
+func SourceRel(rel string) string {
+	if runtime.GOOS != "darwin" {
+		return rel
+	}
+	for linux, mac := range macSources {
+		if rel == linux || strings.HasPrefix(rel, linux+"/") {
+			return mac + strings.TrimPrefix(rel, linux)
+		}
+	}
+	return rel
+}
+
 func (c *collector) entry(rel string) {
 	if tool := NeedsTool(rel); tool != "" && c.have != nil && !c.have(tool) {
 		if _, err := os.Lstat(filepath.Join(c.home, rel)); err == nil {
@@ -387,7 +406,7 @@ func (c *collector) entry(rel string) {
 		}
 		return
 	}
-	real, fi, why := c.resolve(rel)
+	real, fi, why := c.resolve(SourceRel(rel))
 	switch {
 	case why != "":
 		c.skip(rel, why)

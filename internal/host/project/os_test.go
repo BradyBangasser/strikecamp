@@ -81,3 +81,20 @@ func TestExpandAllow(t *testing.T) {
 		}
 	}
 }
+
+func TestOSesForArch(t *testing.T) {
+	arm := forArch(allOSes, "arm64")
+	for _, o := range arm {
+		if o.Key == "arch" {
+			t.Error("Arch offered on arm64")
+		}
+	}
+	if len(forArch(allOSes, "amd64")) != len(allOSes) || len(arm) != len(allOSes)-1 {
+		t.Error("filter")
+	}
+	for arch, img := range defaultImages {
+		if !strings.Contains(img, "@sha256:") {
+			t.Errorf("%s helper image not pinned", arch)
+		}
+	}
+}

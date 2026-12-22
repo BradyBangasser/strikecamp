@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 // useEngine applies the profile's engine (or STRIKECAMP_ENGINE).
 func useEngine() error {
+	podman.Notice = func(m string) { fmt.Fprintln(os.Stderr, "camp: "+m) }
 	name := ""
 	if p, err := project.LoadProfile(); err == nil && p != nil {
 		name = p.Engine

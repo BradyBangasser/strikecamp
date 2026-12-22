@@ -1,7 +1,9 @@
 # Strikecamp
 
 `camp` runs each dev project in a disposable rootless Podman (or rootless
-Docker, or experimental Apptainer: `docs/engines.md`) container so a
+Docker, or experimental Apptainer: `docs/engines.md`; macOS on Apple
+silicon in camp's own podman machine, and WSL2: `docs/platforms.md`,
+untested) container so a
 malicious dependency can't steal host credentials or push code without
 approval. It limits damage; it doesn't detect malware.
 
@@ -61,6 +63,10 @@ No app secrets in containers.
    through the project's proxy. On Docker, which can't publish from an internal
    network, a port relay (camp's own code, forwarding only to its one
    container) publishes them; the project's containers stay internal.
+   On macOS, containers run in camp's own podman machine, which must mount
+   nothing from the Mac and run rootless (camp refuses it otherwise), and
+   camp checks after each start that published ports don't answer on the
+   Mac's other addresses.
 
 7. Read the repo's dev container config on the host from the bare repo,
    never the volume. Keep the approved plan on the host; if the repo's copy
@@ -86,7 +92,9 @@ cmd/camp/            CLI (cobra), one file per command; prompt.go draws
                      the wizards (new, setup)
 internal/host/       runs on the host: run (processes), hostgit, podman
                      (engine.go translates for rootless Docker;
-                     apptainer.go emulates it on Apptainer, untested),
+                     apptainer.go emulates it on Apptainer, untested;
+                     machine.go: camp's macOS VM), platform (Linux,
+                     WSL2 or macOS: browsers, Windows temp),
                      project (host config), review (diff review, prompts,
                      colors and progress steps),
                      browser (throwaway profile), sshmux (one SSH
@@ -154,6 +162,7 @@ Templates: blank, rust, go, node, python (`internal/host/templates`).
 ```
 ./install.sh            # build and install to ~/.local/bin (--prefix DIR)
 make build              # static binary at bin/camp (CGO_ENABLED=0; required)
+make build-macos        # bin/camp-darwin-arm64, with a Linux arm64 build inside
 make test               # unit tests, no Podman
 make test-integration   # Podman tests (-tags integration), ~4 min
 STRIKECAMP_ENGINE=docker make test-integration   # same, on rootless Docker

@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -40,12 +41,30 @@ func CurrentUser() *HostUser {
 		}
 		return r
 	}, u.Name)
+	if EngineIDs != nil {
+		// macOS: containers run in camp's VM, as its user's IDs.
+		if vu, vg, ok := EngineIDs(); ok {
+			uid, gid = vu, vg
+		}
+	}
 	return &HostUser{Name: u.Username, Gecos: gecos, UID: uid, GID: gid, Shell: loginShell(u.Username)}
 }
+
+// EngineIDs, when set, gives the user and group IDs containers map you to
+// (camp's VM user on macOS) instead of your own.
+var EngineIDs func() (uid, gid int, ok bool)
 
 // loginShell reads the user's shell from /etc/passwd; only bash, zsh and
 // fish are passed on.
 func loginShell(name string) string {
+	if runtime.GOOS == "darwin" {
+		// macOS keeps users out of /etc/passwd: use $SHELL.
+		switch b := filepath.Base(os.Getenv("SHELL")); b {
+		case "bash", "zsh", "fish":
+			return b
+		}
+		return "bash"
+	}
 	f, err := os.Open("/etc/passwd")
 	if err != nil {
 		return "bash"

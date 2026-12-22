@@ -41,6 +41,6 @@ func (s Style) BoldYellow(t string) string { return s.wrap("1;33", t) }
 // tty, not on /dev/null or other character devices).
 func IsTerminal(fd uintptr) bool {
 	var t syscall.Termios
-	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TCGETS, uintptr(unsafe.Pointer(&t)))
+	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlGetTermios, uintptr(unsafe.Pointer(&t)))
 	return e == 0
 }

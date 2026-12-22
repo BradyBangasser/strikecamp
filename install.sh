@@ -30,17 +30,30 @@ cd "$(dirname "$0")"
 [ -f go.mod ] && grep -q '^module strikecamp' go.mod || die "run install.sh from the strikecamp source folder"
 
 # What camp needs on the host.
-command -v podman >/dev/null 2>&1 || die "podman isn't installed (Fedora: sudo dnf install podman)"
-[ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ] ||
-  die "podman isn't running rootless for you; camp needs rootless podman"
-ok "rootless podman $(podman version --format '{{.Client.Version}}' 2>/dev/null)"
+os=$(uname -s)
+if [ "$os" = Darwin ]; then
+  [ "$(uname -m)" = arm64 ] || die "on macOS camp supports Apple silicon only"
+  command -v podman >/dev/null 2>&1 || die "podman isn't installed (brew install podman)"
+  ok "podman $(podman version --format '{{.Client.Version}}' 2>/dev/null) (camp makes its own VM on first use)"
+else
+  command -v podman >/dev/null 2>&1 || die "podman isn't installed (Fedora: sudo dnf install podman)"
+  [ "$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null)" = true ] ||
+    die "podman isn't running rootless for you; camp needs rootless podman"
+  ok "rootless podman $(podman version --format '{{.Client.Version}}' 2>/dev/null)"
+  if grep -qi microsoft /proc/version 2>/dev/null; then ok "WSL2"; fi
+fi
 command -v git >/dev/null 2>&1 || die "git isn't installed"
 ok "git $(git --version | cut -d' ' -f3)"
 command -v gh >/dev/null 2>&1 && ok "gh (camp new --create can make GitHub repos)" ||
   warn "no gh: camp new --create can't make GitHub repos (everything else works)"
 
 # Build: static (CGO_ENABLED=0), as the staging and proxy containers run it.
-if command -v go >/dev/null 2>&1; then
+if command -v go >/dev/null 2>&1 && [ "$os" = Darwin ]; then
+  # camp carries a Linux arm64 build of itself for its containers.
+  CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o internal/flow/camp-linux-arm64 ./cmd/camp || die "build failed"
+  CGO_ENABLED=0 go build -trimpath -o bin/camp ./cmd/camp || die "build failed"
+  ok "built bin/camp for macOS with $(go version | cut -d' ' -f3)"
+elif command -v go >/dev/null 2>&1; then
   CGO_ENABLED=0 go build -trimpath -o bin/camp ./cmd/camp || die "build failed"
   ok "built bin/camp with $(go version | cut -d' ' -f3)"
 elif [ -x bin/camp ]; then

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strikecamp/internal/host/templates"
 	"strings"
@@ -25,7 +26,14 @@ import (
 // DefaultImage is an official Debian image with git, pinned by digest: camp's
 // own tool image (proxy, build anchor), and what tests use. It is
 // also the image the staging server always runs, whatever the project image.
-const DefaultImage = "docker.io/library/buildpack-deps@sha256:7f1df9258f51f0379175ec1c069f66b5b93b4b86c8a2e796a084cfc689262160"
+// Pinned per architecture: containers run on the host's (on macOS, the
+// podman machine is arm64 Linux).
+var DefaultImage = defaultImages[runtime.GOARCH]
+
+var defaultImages = map[string]string{
+	"amd64": "docker.io/library/buildpack-deps@sha256:7f1df9258f51f0379175ec1c069f66b5b93b4b86c8a2e796a084cfc689262160",
+	"arm64": "docker.io/library/buildpack-deps@sha256:7061692da8a54199dd3470d625b140c4d43fe231c69bdfd605a1e6bf2e89cde0",
+}
 
 // Project is a project's host config (project.json).
 type Project struct {

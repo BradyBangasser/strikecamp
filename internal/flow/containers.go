@@ -262,7 +262,13 @@ func checkArgs(p *project.Project, mounts map[string]string, script string) []st
 	return append(args, "--entrypoint", "sh", p.Image, "-c", script)
 }
 
+// staticBinary is camp as a static Linux program, for camp's servers in
+// containers: camp itself on Linux; on macOS, the Linux build embedded in
+// camp (serverbin_darwin.go).
 func staticBinary() (string, error) {
+	if embeddedServer != nil {
+		return writeEmbeddedServer()
+	}
 	path := os.Getenv("STRIKECAMP_SERVER_BIN")
 	if path == "" {
 		var err error

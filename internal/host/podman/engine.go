@@ -51,6 +51,13 @@ func SetEngine(name, stateDir string) error {
 	switch name {
 	case "", EnginePodman:
 		engine = EnginePodman
+	case EngineDocker, EngineApptainer:
+		if remote {
+			return fmt.Errorf("on macOS camp runs on Podman (its own podman machine); %s isn't supported there", name)
+		}
+	}
+	switch name {
+	case "", EnginePodman:
 	case EngineDocker:
 		engine, dockerConfig = EngineDocker, filepath.Join(stateDir, "docker-config")
 	case EngineApptainer:
@@ -67,6 +74,9 @@ func Engine() string { return engine }
 // spec is how to run the engine with args.
 func spec(args []string, stdin io.Reader) run.Spec {
 	if engine == EnginePodman {
+		if remote {
+			return run.Spec{Name: "podman", Args: append(GlobalArgs(), remoteArgs(args)...), Env: dropRemoteEnv(), Stdin: stdin}
+		}
 		return run.Spec{Name: "podman", Args: append(GlobalArgs(), args...), Stdin: stdin}
 	}
 	return run.Spec{Name: "docker", Args: args, Env: dockerEnv(len(args) > 0 && args[0] == "build"), Stdin: stdin}
@@ -258,7 +268,15 @@ func hexIP(h string) net.IP {
 // have had Podman's keep-id.
 func exec(ctx context.Context, stdin io.Reader, args []string) (string, error) {
 	if engine == EnginePodman {
+		if remote {
+			if err := ensureMachine(ctx); err != nil {
+				return "", err
+			}
+		}
 		out, _, err := run.Run(ctx, spec(args, stdin))
+		if err == nil && remote && len(args) > 1 && args[0] == "start" {
+			err = checkPortsReachable(ctx, args[len(args)-1])
+		}
 		return string(out), err
 	}
 	if engine == EngineApptainer {
@@ -508,6 +526,11 @@ func Command(ctx context.Context, args ...string) (*osexec.Cmd, error) {
 		}
 		args, _ = translate(args)
 	}
+	if remote {
+		if err := ensureMachine(ctx); err != nil {
+			return nil, err
+		}
+	}
 	sp := spec(args, nil)
 	cmd := osexec.CommandContext(ctx, sp.Name, sp.Args...)
 	if sp.Env != nil {
@@ -529,13 +552,24 @@ func Describe(ctx context.Context) (string, error) {
 		out, _, err := run.Run(ctx, spec([]string{"version", "--format", "{{.Server.Version}}"}, nil))
 		return "rootless Docker " + strings.TrimSpace(string(out)), err
 	}
+	if remote {
+		if err := ensureMachine(ctx); err != nil {
+			return "", err
+		}
+	}
 	out, _, err := run.Run(ctx, spec([]string{"info", "--format", "{{.Host.Security.Rootless}} {{.Version.Version}}"}, nil))
 	if err != nil {
+		if remote {
+			return "", fmt.Errorf("podman in camp's VM isn't answering: %w", err)
+		}
 		return "", errors.New("podman isn't working: install podman")
 	}
 	f := strings.Fields(string(out))
 	if len(f) != 2 || f[0] != "true" {
 		return "", errors.New("podman isn't rootless: run camp as your own user")
+	}
+	if remote {
+		return "rootless Podman " + f[1] + " in camp's VM (" + MachineName + ", nothing from your Mac mounted)", nil
 	}
 	return "rootless Podman " + f[1], nil
 }

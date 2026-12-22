@@ -1,12 +1,15 @@
 package flow
 
 import (
+	"runtime"
+
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strikecamp/internal/host/platform"
 	"strikecamp/internal/host/podman"
 	"strings"
 
@@ -207,6 +210,17 @@ type Check struct {
 // Checks looks at what camp relies on.
 func Checks(ctx context.Context) []Check {
 	var cs []Check
+	switch platform.Kind() {
+	case platform.MacOS:
+		if runtime.GOARCH != "arm64" {
+			cs = append(cs, Check{"System", false, true, "macOS on Intel isn't supported (Apple silicon only)"})
+		} else {
+			cs = append(cs, Check{"System", true, false, "macOS (Apple silicon): containers run in camp's own VM"})
+		}
+	case platform.WSL:
+		cs = append(cs, Check{"System", true, false, "WSL2: the browser and VS Code windows open on Windows; " +
+			"a USB security key needs usbipd-win to reach WSL"})
+	}
 	if d, err := podman.Describe(ctx); err != nil {
 		cs = append(cs, Check{"Container engine", false, true, err.Error()})
 	} else {

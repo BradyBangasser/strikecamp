@@ -153,7 +153,7 @@ func (m *Manager) ensure(ctx context.Context, t Target) (*conn, error) {
 		// Same process group as camp: the terminal's foreground job, so
 		// ssh can use /dev/tty for security-key and PIN prompts. In its own
 		// group it would be a background job and get stopped (SIGTTOU).
-		c.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+		c.cmd.SysProcAttr = masterAttr()
 		err := c.cmd.Start()
 		started <- err
 		if err == nil {
@@ -261,6 +261,11 @@ func privateDir() (string, error) {
 	base := os.Getenv("XDG_RUNTIME_DIR")
 	if fi, err := os.Stat(base); base == "" || err != nil || !fi.IsDir() {
 		base = ""
+		if runtime.GOOS == "darwin" {
+			// macOS's $TMPDIR is long and sockets are limited to 104
+			// bytes; the folder made in /tmp is still 0700 and random.
+			base = "/tmp"
+		}
 	}
 	dir, err := os.MkdirTemp(base, "camp-ssh-")
 	if err != nil {

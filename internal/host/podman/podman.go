@@ -103,7 +103,16 @@ func RunInput(ctx context.Context, stdin io.Reader, args ...string) (string, err
 // default mounts /usr/share/rhel/secrets, which holds subscription
 // certificates on RHEL) would put host files into every container and
 // build; it's switched off.
-func GlobalArgs() []string { return []string{"--default-mounts-file", "/dev/null"} }
+//
+// On macOS camp talks to its own VM instead (machine.go), whose podman has
+// no such default mounts (Fedora CoreOS); Verify checks every container's
+// mounts either way.
+func GlobalArgs() []string {
+	if remote {
+		return []string{"--connection", MachineName}
+	}
+	return []string{"--default-mounts-file", "/dev/null"}
+}
 
 // Labels returns the labels every resource of project carries.
 func Labels(project, role string) map[string]string {

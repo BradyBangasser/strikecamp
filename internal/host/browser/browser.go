@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strikecamp/internal/host/platform"
 	"strikecamp/internal/sanitize"
 	"strings"
 	"syscall"
@@ -40,6 +41,12 @@ func Find(explicit string) (string, error) {
 	}
 	for _, c := range Candidates {
 		if p, err := exec.LookPath(c); err == nil {
+			return p, nil
+		}
+	}
+	// macOS app bundles; on WSL, the Windows browsers.
+	for _, p := range platform.Browsers() {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
 			return p, nil
 		}
 	}
@@ -109,8 +116,15 @@ func Run(ctx context.Context, bin string, o Options, extra ...string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
 	o.Profile = dir
+	if platform.WindowsBrowser(bin) {
+		// A Windows browser (WSL) needs a Windows folder for its profile.
+		os.RemoveAll(dir)
+		if dir, o.Profile, err = platform.WindowsTemp("camp-browser-"); err != nil {
+			return fmt.Errorf("a profile folder for the Windows browser: %w", err)
+		}
+	}
+	defer os.RemoveAll(dir)
 	args := append(extra, Args(o)...)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = Env()
