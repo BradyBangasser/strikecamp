@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       bump:
@@ -12,111 +11,111 @@ on:
         options: [minor, major, patch]
         default: patch
 
-  permissions:
-    contents: read
+permissions:
+  contents: read
 
-  concurrency:
-    group: release
-    cancel-in-progress: false
+concurrency:
+  group: release
+  cancel-in-progress: false
 
-  env:
-    APP_NAME: camp
-    MAIN_PACKAGE: ./cmd
-    INSTALL_FILE: install.sh
+env:
+  APP_NAME: camp
+  MAIN_PACKAGE: ./cmd
+  INSTALL_FILE: install.sh
 
-  jobs:
-    version:
-      if: github.ref == 'ref/heads/main'
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      runs-on: ubuntu-latest
-      outputs:
-        tag: ${{ steps.next.outputs.tag }}
-      steps:
-        - uses: actions/checkout@v7
-          with:
-            fetch-depth: 0
+      - name: Calculate next version
+        id: next
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          latest=$(git tag --list --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
 
-        - name: Calculate next version
-          id: next
-          env:
-            INPUT_BUMP: ${{ inputs.bump }}
-          run: |
-            latest=$(git tag --list --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
-
-            bump="${INPUT_BUMP:-minor}"
-            if [[ -z "$INPUT_BUMP" ]]; then
-              messages=$(git log --format=%B "${latest:+$latest..}HEAD")
-              case "$messages" in
-                *"[major]"*) bump=major ;;
-                *"[minor]"*) bump=minor ;;
-                *"[patch]"*) bump=patch ;;
-              esac
-            fi
-
-            latest="${latest:-v0.0.0}"
-            IFS=. read -r major minor patch <<< "${latest#v}"
-            case "$bump" in
-              major) tag="v$((major + 1)).0.0" ;;
-              minor) tag="v$major.$((minor + 1)).0" ;;
-              patch) tag="v$major.$minor.$((patch + 1))" ;;
+          bump="${INPUT_BUMP:-minor}"
+          if [[ -z "$INPUT_BUMP" ]]; then
+            messages=$(git log --format=%B "${latest:+$latest..}HEAD")
+            case "$messages" in
+              *"[major]"*) bump=major ;;
+              *"[minor]"*) bump=minor ;;
+              *"[patch]"*) bump=patch ;;
             esac
+          fi
 
-            echo "$latest -> $tag ($bump)"
-            echo "tag=$tag" >> "$GITHUB_OUTPUT"
-    build:
-      needs: version
-      runs-on: ubuntu-latest
-      strategy:
-        matrix:
-          include:
-            - { goos: linux, goarch: amd64 }
-            - { goos: linux, goarch: arm64 }
-            - { goos: darwin, goarch: arm64 } # Apple Silicon Macs
-            - { goos: windows, goarch: amd64, ext: .exe }
-      steps:
-        - uses: actions/checkout@v7
+          latest="${latest:-v0.0.0}"
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$bump" in
+            major) tag="v$((major + 1)).0.0" ;;
+            minor) tag="v$major.$((minor + 1)).0" ;;
+            patch) tag="v$major.$minor.$((patch + 1))" ;;
+          esac
 
-        - uses: actions/setup-go@v7
-          with:
-            go-version-file: go.mod
+          echo "$latest -> $tag ($bump)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-        - name: Build
-          env:
-            GOOS: ${{ matrix.goos }}
-            GOARCH: ${{ matrix.goarch }}
-            CGO_ENABLED: 0
-            TAG: ${{ needs.version.outputs.tag }}
-            EXT: ${{ matrix.ext }}
-          run: |
-            go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
-              -o "dist/${APP_NAME}_${TAG}_${GOOS}_${GOARCH}${EXT}" "$MAIN_PACKAGE"
+  build:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: arm64 } # Apple Silicon Macs
+          - { goos: windows, goarch: amd64, ext: .exe }
+    steps:
+      - uses: actions/checkout@v7
 
-        - uses: actions/upload-artifact@v7
-          with:
-            name: ${{ matrix.goos }}-${{ matrix.goarch }}
-            path: dist/
-            if-no-files-found: error
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
-    release:
-      needs: [version, build]
-      runs-on: ubuntu-latest
-      permissions:
-        contents: write
-      steps:
-        - uses: actions/checkout@v7
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+          TAG: ${{ needs.version.outputs.tag }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=$TAG" \
+            -o "dist/${APP_NAME}_${TAG}_${GOOS}_${GOARCH}${EXT}" "$MAIN_PACKAGE"
 
-        - uses: actions/download-artifact@v8
-          with:
-            path: dist
-            merge-multiple: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/
+          if-no-files-found: error
 
-        - name: Create release
-          env:
-            GH_TOKEN: ${{ github.token }}
-            GH_REPO: ${{ github.repository }}
-            TAG: ${{ needs.version.outputs.tag }}
-          run: |
-            gh release create "$TAG" dist/* Makefile "$INSTALL_FILE" \
-              --target "$GITHUB_SHA" \
-              --title "$TAG" \
-              --generate-notes
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* Makefile "$INSTALL_FILE" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes
