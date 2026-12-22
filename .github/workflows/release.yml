@@ -20,7 +20,7 @@ concurrency:
 
 env:
   APP_NAME: camp
-  MAIN_PACKAGE: ./cmd
+  MAIN_PACKAGE: ./cmd/camp
   INSTALL_FILE: install.sh
 
 jobs:
