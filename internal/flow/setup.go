@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strikecamp/internal/host/podman"
 	"strings"
 
 	"strikecamp/internal/host/dotfiles"
@@ -206,14 +207,10 @@ type Check struct {
 // Checks looks at what camp relies on.
 func Checks(ctx context.Context) []Check {
 	var cs []Check
-	out, _, err := run.Run(ctx, run.Spec{Name: "podman", Args: []string{"info", "--format", "{{.Host.Security.Rootless}} {{.Version.Version}}"}})
-	switch f := strings.Fields(string(out)); {
-	case err != nil:
-		cs = append(cs, Check{"Podman", false, true, "not working: install podman"})
-	case len(f) == 2 && f[0] == "true":
-		cs = append(cs, Check{"Podman", true, true, "rootless, " + f[1]})
-	default:
-		cs = append(cs, Check{"Podman", false, true, "not rootless: run camp as your own user"})
+	if d, err := podman.Describe(ctx); err != nil {
+		cs = append(cs, Check{"Container engine", false, true, err.Error()})
+	} else {
+		cs = append(cs, Check{"Container engine", true, true, d})
 	}
 	if v, _, err := run.Run(ctx, run.Spec{Name: "git", Args: []string{"--version"}}); err == nil {
 		cs = append(cs, Check{"git", true, true, strings.TrimPrefix(strings.TrimSpace(string(v)), "git version ")})

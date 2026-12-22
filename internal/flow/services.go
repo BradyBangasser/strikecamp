@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"strikecamp/internal/host/review"
 	"strings"
 
@@ -89,7 +88,7 @@ func (s *session) execUser() []string {
 // are shown if the command fails.
 func (s *session) runLifecycle(ctx context.Context, ui UI, what string, cmds []config.Command) {
 	for _, c := range cmds {
-		args := append(podman.GlobalArgs(), "exec", "--workdir", config.Workspace)
+		args := []string{"exec", "--workdir", config.Workspace}
 		args = append(args, s.execUser()...)
 		args = append(args, s.p.ShellName())
 		label := c.Shell
@@ -101,9 +100,11 @@ func (s *session) runLifecycle(ctx context.Context, ui UI, what string, cmds []c
 		}
 		pr := step(ui, fmt.Sprintf("Running %s: %s", what, label))
 		tail := &tailWriter{max: 30, line: pr.Detail}
-		cmd := exec.CommandContext(ctx, "podman", args...)
-		cmd.Stdout, cmd.Stderr = tail, tail
-		err := cmd.Run()
+		cmd, err := podman.Command(ctx, args...)
+		if err == nil {
+			cmd.Stdout, cmd.Stderr = tail, tail
+			err = cmd.Run()
+		}
 		tail.flush()
 		pr.Done(err)
 		if err != nil && ui != nil {

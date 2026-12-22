@@ -36,8 +36,8 @@ func stagingArgs(p *project.Project, tok string) []string {
 		"--volume", p.StagingVolume()+":"+staging.Root,
 		"--env", staging.EnvToken+"="+staging.TokenHash(tok),
 		"--env", staging.EnvBranch+"="+p.Branch,
-		"--entrypoint", staging.BinPath,
-		project.DefaultImage, "_staging-serve")
+		"--entrypoint", serverEntry(staging.BinPath),
+		serverImage(), "_staging-serve")
 }
 
 func stagingEnv(p *project.Project, tok string) []string {
@@ -190,8 +190,8 @@ func proxyArgs(p *project.Project, allow []string) []string {
 		"--cap-drop", "all",
 		"--init",
 		"--env", proxyAllowEnv(allow),
-		"--entrypoint", proxy.BinPath,
-		project.DefaultImage, "_proxy-serve")
+		"--entrypoint", serverEntry(proxy.BinPath),
+		serverImage(), "_proxy-serve")
 }
 
 func proxyAllowEnv(allow []string) string {
@@ -218,7 +218,7 @@ func anchorArgs(p *project.Project) []string {
 // unreachable from there). No layer cache is kept or used, so nothing is
 // shared between projects.
 func buildArgs(p *project.Project, netns, proxyIP, tag, dockerfile, contextDir string, b *config.Build) []string {
-	args := []string{"build", "--network", "ns:" + netns, "--http-proxy=false", "--pull=never",
+	args := []string{"build", "--network", podman.BuildNetwork(netns, p.NetworkName()), "--http-proxy=false", "--pull=never",
 		"--layers=false", "--no-cache", "--file", dockerfile, "--tag", tag}
 	args = append(args, podman.LabelArgs(p.Name, podman.RoleImage)...)
 	for _, kv := range proxyEnv(p, proxyIP) {
@@ -283,6 +283,13 @@ func staticBinary() (string, error) {
 	return path, nil
 }
 
+// portTaken: the engine couldn't bind a host port (Podman and Docker word
+// it differently).
+func portTaken(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "address already in use") || strings.Contains(m, "port is already allocated")
+}
+
 // startPorts starts container name. If a host port it was given at
 // creation has since been taken (by another program, or another camp
 // process), it removes the container, creates it again with create (so
@@ -290,7 +297,7 @@ func staticBinary() (string, error) {
 // stay.
 func startPorts(ctx context.Context, p *project.Project, name string, create func() error) error {
 	_, err := podman.Run(ctx, "start", name)
-	if err == nil || !strings.Contains(err.Error(), "address already in use") {
+	if err == nil || !portTaken(err) {
 		return err
 	}
 	if err := podman.Remove(ctx, podman.Container, name, p.Name); err != nil {

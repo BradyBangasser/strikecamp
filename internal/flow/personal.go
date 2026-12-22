@@ -482,6 +482,9 @@ func removeOldPersonal(ctx context.Context, keep []string, baseKey string) {
 // addPersonal is the open step: base plus your packages, or base (with a
 // warning) if that fails; your packages never block opening.
 func (s *session) addPersonal(ctx context.Context, ui UI, base string) string {
+	if !podman.Supported("build") {
+		return base // Apptainer: no builds; the image is used as pulled
+	}
 	pr := step(ui, "Adding your packages")
 	img, pkgs, missing, built, err := s.personalImage(ctx, base, pr.Detail)
 	if err != nil {

@@ -52,6 +52,9 @@ type Project struct {
 	sidecar string
 }
 
+// StateRoot is camp's data folder: projects, bare repos, tokens.
+func StateRoot() (string, error) { return stateRoot() }
+
 func stateRoot() (string, error) {
 	if d := os.Getenv("STRIKECAMP_HOME"); d != "" {
 		return d, nil

@@ -28,8 +28,11 @@ type Profile struct {
 	Skipped bool     `json:"skipped,omitempty"` // setup was skipped; don't ask again
 	// VSCodeLicense is your answer to Microsoft's VS Code Server license,
 	// which the browser VS Code needs: "accepted" or "declined".
-	VSCodeLicense string    `json:"vscode_license,omitempty"`
-	Saved         time.Time `json:"saved"`
+	VSCodeLicense string `json:"vscode_license,omitempty"`
+	// Engine runs the containers: "podman" (default) or "docker"
+	// (rootless only). STRIKECAMP_ENGINE overrides it.
+	Engine string    `json:"engine,omitempty"`
+	Saved  time.Time `json:"saved"`
 }
 
 // ProfilePath is where the profile lives.

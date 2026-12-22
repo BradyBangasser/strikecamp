@@ -24,7 +24,16 @@ type Summary struct {
 	Approx  bool // limits reached; counts are lower bounds
 	Langs   []LangShare
 	Top     []string // root entries, folders with a trailing /
+	Dirs    []DirStat
 	Commits []Commit
+}
+
+// DirStat describes a root folder: what's in it, all the way down.
+type DirStat struct {
+	Name  string // without the trailing /
+	Files int
+	Lines int
+	Lang  string // most lines, "" if none counted
 }
 
 // LangShare is a language's share of the counted lines.
@@ -96,7 +105,20 @@ func (g Repo) Summarize(ctx context.Context, rev string, n int) (*Summary, error
 	if err != nil {
 		return nil, err
 	}
-	type blob struct{ id, lang string }
+	type blob struct{ id, lang, dir string }
+	dirs := map[string]*DirStat{}
+	dirLangs := map[string]map[string]int{}
+	topDir := func(name string) string {
+		d, _, ok := strings.Cut(name, "/")
+		if !ok {
+			return ""
+		}
+		if dirs[d] == nil {
+			dirs[d] = &DirStat{Name: d}
+			dirLangs[d] = map[string]int{}
+		}
+		return d
+	}
 	var todo []blob
 	var total int64
 	for _, e := range strings.Split(string(all), "\x00") {
@@ -106,6 +128,10 @@ func (g Repo) Summarize(ctx context.Context, rev string, n int) (*Summary, error
 			continue
 		}
 		s.Files++
+		dir := topDir(name)
+		if dir != "" {
+			dirs[dir].Files++
+		}
 		size, _ := strconv.ParseInt(f[3], 10, 64)
 		lang := language(name)
 		switch {
@@ -113,7 +139,7 @@ func (g Repo) Summarize(ctx context.Context, rev string, n int) (*Summary, error
 		case total+size > sumMaxBytes || len(todo) >= sumMaxFiles:
 			s.Approx = true
 		default:
-			todo = append(todo, blob{f[2], lang})
+			todo = append(todo, blob{f[2], lang, dir})
 			total += size
 		}
 	}
@@ -157,6 +183,10 @@ func (g Repo) Summarize(ctx context.Context, rev string, n int) (*Summary, error
 			}
 			counts[b.lang] += lines
 			s.Lines += lines
+			if b.dir != "" {
+				dirs[b.dir].Lines += lines
+				dirLangs[b.dir][b.lang] += lines
+			}
 		}
 		io.Copy(io.Discard, r)
 		cmd.Wait()
@@ -169,6 +199,26 @@ func (g Repo) Summarize(ctx context.Context, rev string, n int) (*Summary, error
 			return s.Langs[i].Lines > s.Langs[j].Lines
 		}
 		return s.Langs[i].Name < s.Langs[j].Name
+	})
+	for name, d := range dirs {
+		best := 0
+		for lang, l := range dirLangs[name] {
+			if l > best || l == best && lang < d.Lang {
+				d.Lang, best = lang, l
+			}
+		}
+		s.Dirs = append(s.Dirs, *d)
+	}
+	// Biggest first (lines, then files), so a cut keeps what matters.
+	sort.Slice(s.Dirs, func(i, j int) bool {
+		a, b := s.Dirs[i], s.Dirs[j]
+		if a.Lines != b.Lines {
+			return a.Lines > b.Lines
+		}
+		if a.Files != b.Files {
+			return a.Files > b.Files
+		}
+		return a.Name < b.Name
 	})
 	log, err := g.bytes(ctx, "log", "-z", fmt.Sprintf("-%d", n), "--no-show-signature", "--format=%h%x1f%ct%x1f%an%x1f%s", rev)
 	if err != nil {

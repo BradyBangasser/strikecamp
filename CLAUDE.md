@@ -1,6 +1,7 @@
 # Strikecamp
 
-`camp` runs each dev project in a disposable rootless Podman container so a
+`camp` runs each dev project in a disposable rootless Podman (or rootless
+Docker, or experimental Apptainer: `docs/engines.md`) container so a
 malicious dependency can't steal host credentials or push code without
 approval. It limits damage; it doesn't detect malware.
 
@@ -57,7 +58,10 @@ No app secrets in containers.
 6. Publish ports on 127.0.0.1 only (the VS Code sidecar's also needs a
    random token kept on the host). `camp browse` uses a throwaway profile
    whose only direct route is the project's own ports; everything else goes
-   through the project's proxy.
+   through the project's proxy. On Docker, which can't publish from an internal
+   network, a port relay (camp's own code, forwarding only to its one
+   container) publishes them; the project's containers stay internal.
+
 7. Read the repo's dev container config on the host from the bare repo,
    never the volume. Keep the approved plan on the host; if the repo's copy
    changes, show the diff and ask before applying it (camp's own first
@@ -80,7 +84,9 @@ No app secrets in containers.
 ```
 cmd/camp/            CLI (cobra), one file per command; prompt.go draws
                      the wizards (new, setup)
-internal/host/       runs on the host: run (processes), hostgit, podman,
+internal/host/       runs on the host: run (processes), hostgit, podman
+                     (engine.go translates for rootless Docker;
+                     apptainer.go emulates it on Apptainer, untested),
                      project (host config), review (diff review, prompts,
                      colors and progress steps),
                      browser (throwaway profile), sshmux (one SSH
@@ -91,6 +97,7 @@ internal/host/       runs on the host: run (processes), hostgit, podman,
                      (allowlist presets) and hostuser.go
 internal/sandbox/    runs in containers, plus parsers for their output:
                      staging (git server), proxy (egress allowlist),
+                     relay (Docker port relays, Apptainer socket relays),
                      checks (done's script + parser), wip
 internal/config/     devcontainer.json + compose -> Plan (pure; parses
                      untrusted repo files, no host access)
@@ -117,6 +124,9 @@ test/integration/    Podman tests (build tag `integration`)
 
 `camp setup` (defaults: checks, OS, profile bundles; runs on first use),
 `camp clean [--dry-run] [--force]` (every project, as done would; reports space freed),
+`camp uninstall [--force] [--purge]` (clean, then camp's storage, completion
+and binary; settings only with --purge; pulled base images are listed, not
+deleted),
 `camp completion install` (tab completion for bash/zsh/fish; setup offers it),
 `camp new` (prompts: remote, name, template, OS), `camp new <name>` (prompts, name filled in),
 `camp new <name> --create [--template rust]` (GitHub repo via gh, no prompts),
@@ -129,7 +139,7 @@ offers them when it sees Cargo.toml, go.mod… ; catalog in
 `camp new <git-url>` and `camp open <git-url>` (create from the URL, named
 after the repo or `--name`), `camp open|push|close|done <name>`,
 `camp allow`, `camp netlog`, `camp browse`, `camp code <name>` (VS Code in
-the browser, from a sidecar container; `internal/flow/vscode.go`), `camp os <name> [os]` (show or
+the browser, from a sidecar container; `internal/flow/vscode.go`), `camp engine [podman|docker|apptainer]` (show, check or switch the engine; rootless only; Apptainer changes rules 2, 5, 6 and 8 as `docs/engines.md` says), `camp os <name> [os]` (show or
 switch a project's base image; a repo devcontainer.json naming one wins). `--os` picks the base image
 (Toolbx Fedora/Ubuntu/Debian/Arch or Dev Containers Ubuntu/Debian; catalog
 in `internal/host/project/os.go`; default: the host's distro);
@@ -142,8 +152,10 @@ Templates: blank, rust, go, node, python (`internal/host/templates`).
 ## Build and test
 
 ```
+./install.sh            # build and install to ~/.local/bin (--prefix DIR)
 make build              # static binary at bin/camp (CGO_ENABLED=0; required)
 make test               # unit tests, no Podman
 make test-integration   # Podman tests (-tags integration), ~4 min
+STRIKECAMP_ENGINE=docker make test-integration   # same, on rootless Docker
 STRIKECAMP_DEBUG=1 bin/camp ...   # log every podman/git call with timing
 ```

@@ -16,10 +16,9 @@ import (
 
 	"strikecamp/internal/config"
 	"strikecamp/internal/host/podman"
-	"strikecamp/internal/host/project"
 )
 
-func proxyImage() string { return project.DefaultImage }
+func proxyImage() string { return serverImage() }
 
 // imageFor returns the image a container runs: its approved pin, or an
 // image built from the approved commit.

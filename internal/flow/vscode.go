@@ -78,7 +78,7 @@ var vscodeHosts = []string{
 
 // vscodeWanted: VS Code settings are on your dotfiles list and exist.
 func vscodeWanted() bool {
-	if os.Getenv("STRIKECAMP_VSCODE") == "off" {
+	if os.Getenv("STRIKECAMP_VSCODE") == "off" || !podman.Supported("vscode") {
 		return false
 	}
 	cfg, err := ConfigDir()

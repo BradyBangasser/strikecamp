@@ -29,7 +29,11 @@ func TestNoHostSecretsInContainers(t *testing.T) {
 	f := newFixture(t)
 	home, _ := os.UserHomeDir()
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
-	graph, err := podman.Run(f.ctx, "info", "--format", "{{.Store.GraphRoot}}")
+	graphFormat := "{{.Store.GraphRoot}}"
+	if podman.Engine() == podman.EngineDocker {
+		graphFormat = "{{.DockerRootDir}}"
+	}
+	graph, err := podman.Run(f.ctx, "info", "--format", graphFormat)
 	if err != nil {
 		t.Fatal(err)
 	}

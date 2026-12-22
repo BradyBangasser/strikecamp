@@ -204,3 +204,21 @@ from the check container, so it's information, not a guarantee), asks you
 to type the project's name (`--yes` skips that), then deletes the
 containers and volumes as `close` does. The remote isn't touched; `camp
 open` starts again from it. q or Ctrl-C in the menu keeps the project.
+
+## Installing and uninstalling
+
+`./install.sh` (from the source folder) checks for rootless Podman and git
+(and says whether gh is there for `--create`), builds the static binary and
+installs it to `~/.local/bin/camp` (`--prefix DIR` for `DIR/bin`), with no
+sudo. It offers to run `camp setup`, which offers tab completion.
+
+`camp uninstall` asks you to type `uninstall`, then deletes every project as
+`camp clean` does. If any has unsaved work it stops there, with nothing of
+camp removed, unless `--force`. Then it removes camp's leftovers and package
+layers, its state folder (`~/.local/share/strikecamp`), the tab completion
+files it installed and the `camp` binary (not a `bin/camp` inside a source
+checkout). Your settings (`~/.config/strikecamp`) go only if you say so or
+pass `--purge`. The images camp pulled (its helper image and the OS images)
+carry no camp label and other tools such as toolbox use them, so they're
+listed with the `podman rmi` command instead of deleted. Your remotes are
+never touched.

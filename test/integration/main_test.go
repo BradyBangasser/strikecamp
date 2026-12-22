@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	if err := podman.SetEngine("", testRoot); err != nil {
+		panic(err)
+	}
 	id := randHex(4)
 	bin := filepath.Join(testRoot, "camp")
 	build := exec.Command("go", "build", "-o", bin, "strikecamp/cmd/camp")
@@ -219,10 +222,13 @@ func (f *fixture) shErr(script string) (string, error) {
 	if _, err := podman.Run(f.ctx, "start", f.p.ShellName()); err != nil {
 		f.t.Fatal(err)
 	}
-	cmd := exec.Command("podman", "exec", "-w", "/work/repo",
+	cmd, err := podman.Command(f.ctx, "exec", "-w", "/work/repo",
 		"-e", "GIT_AUTHOR_NAME=dev", "-e", "GIT_AUTHOR_EMAIL=dev@example.invalid",
 		"-e", "GIT_COMMITTER_NAME=dev", "-e", "GIT_COMMITTER_EMAIL=dev@example.invalid",
 		f.p.ShellName(), "sh", "-ec", script)
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

@@ -39,6 +39,7 @@ const (
 	RoleCode    = "code"
 	RoleImage   = "image"
 	RoleService = "service"
+	RoleRelay   = "relay"           // Docker port relay (engine.go)
 	LabelSpec   = "strikecamp.spec" // hash of the create arguments
 )
 
@@ -87,16 +88,15 @@ func HardeningSudo() []string {
 // DNS search domains (e.g. a VPN's) from the container's resolv.conf.
 var Networked = []string{"--dns-search", "."}
 
-// Run runs podman with args and returns stdout.
+// Run runs the engine (Podman, or rootless Docker: engine.go) with
+// Podman-style args and returns stdout.
 func Run(ctx context.Context, args ...string) (string, error) {
-	out, _, err := run.Run(ctx, run.Spec{Name: "podman", Args: append(GlobalArgs(), args...)})
-	return string(out), err
+	return exec(ctx, nil, args)
 }
 
-// RunInput runs podman with args, feeding stdin, and returns stdout.
+// RunInput is Run, feeding stdin.
 func RunInput(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
-	out, _, err := run.Run(ctx, run.Spec{Name: "podman", Args: append(GlobalArgs(), args...), Stdin: stdin})
-	return string(out), err
+	return exec(ctx, stdin, args)
 }
 
 // GlobalArgs go before every podman subcommand. mounts.conf (Fedora's
@@ -293,7 +293,7 @@ func ensureNetwork(ctx context.Context, name, project, role string, internal boo
 	}
 	args = append(args, LabelArgs(project, role)...)
 	_, err = Run(ctx, append(args, name)...)
-	if err == nil || !strings.Contains(err.Error(), "free subnet") {
+	if err == nil || !strings.Contains(err.Error(), "free subnet") && !strings.Contains(err.Error(), "non-overlapping") {
 		return err
 	}
 	// Another camp process can take the subnet we picked between our look
@@ -394,6 +394,17 @@ func ListManaged(ctx context.Context, kind Kind) (map[string]string, error) {
 // volumes. Deltas show what a removal freed (shared image layers only
 // count once they're really gone).
 func DiskUsage(ctx context.Context) (int64, error) {
+	if engine == EngineDocker {
+		out, err := Run(ctx, "system", "df", "--format", "{{.Size}}")
+		if err != nil {
+			return 0, err
+		}
+		var total int64
+		for _, l := range strings.Split(out, "\n") {
+			total += parseSize(l)
+		}
+		return total, nil
+	}
 	out, err := Run(ctx, "system", "df", "--format", "json")
 	if err != nil {
 		return 0, err

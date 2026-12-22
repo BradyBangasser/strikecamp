@@ -10,7 +10,6 @@ import (
 
 	"strikecamp/internal/host/hostgit"
 	"strikecamp/internal/host/podman"
-	"strikecamp/internal/host/project"
 	"strikecamp/internal/sandbox/staging"
 )
 
@@ -28,6 +27,9 @@ func (s *session) ensureStaging(ctx context.Context) (string, error) {
 	if err := podman.EnsureInternalNetwork(ctx, p.NetworkName(), p.Name); err != nil {
 		return "", err
 	}
+	if err := ensureServerImage(ctx); err != nil {
+		return "", err
+	}
 	if err := podman.EnsureVolume(ctx, p.StagingVolume(), p.Name, podman.RoleStaging); err != nil {
 		return "", err
 	}
@@ -38,7 +40,7 @@ func (s *session) ensureStaging(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := podman.Verify(ctx, p.StagingName(), project.DefaultImage,
+	if err := podman.Verify(ctx, p.StagingName(), serverImage(),
 		map[string]string{staging.Root: p.StagingVolume()}, stagingEnv(p, tok)); err != nil {
 		return "", err
 	}
@@ -47,19 +49,14 @@ func (s *session) ensureStaging(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if !running {
-		bin, err := staticBinary()
-		if err != nil {
-			return "", err
-		}
-		if _, err := podman.Run(ctx, "cp", bin, p.StagingName()+":"+staging.BinPath); err != nil {
+		if err := installServer(ctx, p.StagingName(), staging.BinPath); err != nil {
 			return "", err
 		}
 		if err := startPorts(ctx, p, p.StagingName(), func() error {
 			if _, err := podman.Run(ctx, stagingArgs(p, tok)...); err != nil {
 				return err
 			}
-			_, err := podman.Run(ctx, "cp", bin, p.StagingName()+":"+staging.BinPath)
-			return err
+			return installServer(ctx, p.StagingName(), staging.BinPath)
 		}); err != nil {
 			return "", err
 		}

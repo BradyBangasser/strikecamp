@@ -20,7 +20,7 @@ import (
 // finds, offers its setup: tools in the container, extensions in VS Code
 // and its registry on the allowlist. A no is remembered.
 func (s *session) suggestKits(ctx context.Context, ui UI) error {
-	if ui == nil || s.rev == "" {
+	if ui == nil || s.rev == "" || !podman.Supported("build") {
 		return nil
 	}
 	out, err := s.g.Local(ctx, "ls-tree", "--name-only", s.rev)
@@ -185,7 +185,7 @@ func (s *session) removeOldKits(ctx context.Context, keep string) {
 // addKits is the open step for the project's languages. Like your
 // packages, they never block opening.
 func (s *session) addKits(ctx context.Context, ui UI, from string) string {
-	if len(s.p.Kits) == 0 {
+	if len(s.p.Kits) == 0 || !podman.Supported("build") {
 		return from
 	}
 	pr := step(ui, "Adding language tools")

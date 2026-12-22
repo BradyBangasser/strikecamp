@@ -102,9 +102,9 @@ func Run(ctx context.Context, s Spec) (stdout, stderr []byte, err error) {
 
 // ExitCode returns the exit code inside err, or -1 if it has none.
 func ExitCode(err error) int {
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return ee.ExitCode()
+	var ec interface{ ExitCode() int }
+	if errors.As(err, &ec) {
+		return ec.ExitCode()
 	}
 	return -1
 }

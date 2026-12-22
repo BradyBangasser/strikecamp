@@ -219,7 +219,7 @@ const shellQuick = 5 * time.Second
 // exit status, whether it ended within shellQuick, and how many terminal
 // sequences the output filter dropped. plain skips startup files.
 func (s *session) shell(ctx context.Context, plain bool) (int, bool, int64) {
-	args := append(podman.GlobalArgs(), "exec", "-it", "--workdir", config.Workspace, "--env", "STRIKECAMP=1")
+	args := []string{"exec", "-it", "--workdir", config.Workspace, "--env", "STRIKECAMP=1"}
 	for _, kv := range hostShellEnv() {
 		args = append(args, "--env", kv)
 	}
@@ -230,7 +230,7 @@ func (s *session) shell(ctx context.Context, plain bool) (int, bool, int64) {
 	args = append(args, "--env", "CAMP_SHELL="+login)
 	args = append(args, s.execUser()...)
 	// Your login shell if the image has it, else bash, else sh.
-	script := `[ -r ` + summaryFile + ` ] && cat ` + summaryFile + ` && echo; for s in "$CAMP_SHELL" bash; do p=$(command -v "$s") && export SHELL="$p" && exec "$p" -l; done; exec sh -l`
+	script := `[ -r ` + summaryPath() + ` ] && cat ` + summaryPath() + ` && echo; for s in "$CAMP_SHELL" bash; do p=$(command -v "$s") && export SHELL="$p" && exec "$p" -l; done; exec sh -l`
 	if plain {
 		script = "command -v bash >/dev/null && exec bash --noprofile --norc || exec sh"
 	}
@@ -239,14 +239,18 @@ func (s *session) shell(ctx context.Context, plain bool) (int, bool, int64) {
 		// A clean screen for the shell; camp's progress stays in scrollback.
 		os.Stdout.WriteString("\x1b[H\x1b[2J")
 	}
-	cmd := exec.CommandContext(ctx, "podman", args...)
+	cmd, err := podman.Command(ctx, args...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "camp: "+err.Error())
+		return -1, true, 0
+	}
 	// Output goes through a filter that drops terminal sequences a
 	// malicious program could abuse (clipboard, links, queries). Window
 	// size still reaches the container: podman reads it from stdin.
 	term := sanitize.NewTerm(os.Stdout)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, term, term
 	start := time.Now()
-	err := cmd.Run() // the shell's exit status is the user's, not ours
+	err = cmd.Run() // the shell's exit status is the user's, not ours
 	code := 0
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
@@ -356,7 +360,7 @@ func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
 	} else if hu := s.shellUser(); hu != nil {
 		owner = fmt.Sprintf("%d:%d", hu.UID, hu.GID)
 	}
-	if owner != "" {
+	if owner != "" && podman.Supported("sudo") { // on Apptainer /work is already yours
 		if _, err := podman.Run(ctx, "exec", "--user", "0", p.ShellName(), "chown", owner, "/work"); err != nil {
 			return false, fmt.Errorf("give /work to %s: %w", owner, err)
 		}
@@ -373,8 +377,16 @@ func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// summaryFile is where the dev shell finds the project summary.
-const summaryFile = "/etc/camp/summary"
+// summaryFile is where the dev shell finds the project summary. On
+// Apptainer nothing runs as root, so it lives in the shell's home.
+var summaryFile = "/etc/camp/summary"
+
+func summaryPath() string {
+	if !podman.Supported("sudo") {
+		return `"$HOME/.cache/camp-summary"`
+	}
+	return summaryFile
+}
 
 // putSummary writes the summary, rendered for the user's terminal, into
 // the dev container for the shell to print. It reports success.
@@ -387,7 +399,12 @@ func (s *session) putSummary(ctx context.Context, ui UI, ref string, sum *hostgi
 		st, width = t.Style(), t.Width()
 	}
 	text := review.RenderSummary(st, width, s.p.Name, ref, sum, lines)
+	f := summaryPath()
+	dir := path.Dir(summaryFile)
+	if f != summaryFile {
+		dir = `"$HOME/.cache"`
+	}
 	_, err := podman.RunInput(ctx, strings.NewReader(text), "exec", "-i", "--user", "0", s.p.ShellName(),
-		"sh", "-c", "mkdir -p "+path.Dir(summaryFile)+" && cat > "+summaryFile+" && chmod 644 "+summaryFile)
+		"sh", "-c", "mkdir -p "+dir+" && cat > "+f+" && chmod 644 "+f)
 	return err == nil
 }

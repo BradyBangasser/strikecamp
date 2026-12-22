@@ -32,6 +32,9 @@ func (s *session) ensureProxy(ctx context.Context) error {
 // ensureProxyAllow is ensureProxy with an explicit allowlist.
 func (s *session) ensureProxyAllow(ctx context.Context, allow []string) error {
 	p := s.p
+	if err := ensureServerImage(ctx); err != nil {
+		return err
+	}
 	if err := podman.EnsureInternalNetwork(ctx, p.NetworkName(), p.Name); err != nil {
 		return err
 	}
@@ -45,19 +48,14 @@ func (s *session) ensureProxyAllow(ctx context.Context, allow []string) error {
 	if err != nil || running {
 		return err
 	}
-	bin, err := staticBinary()
-	if err != nil {
-		return err
-	}
-	if _, err := podman.Run(ctx, "cp", bin, p.ProxyName()+":"+proxy.BinPath); err != nil {
+	if err := installServer(ctx, p.ProxyName(), proxy.BinPath); err != nil {
 		return err
 	}
 	return startPorts(ctx, p, p.ProxyName(), func() error {
 		if err := s.ensureContainer(ctx, proxyArgs(p, allow), proxyImage(), nil, []string{proxyAllowEnv(allow)}); err != nil {
 			return err
 		}
-		_, err := podman.Run(ctx, "cp", bin, p.ProxyName()+":"+proxy.BinPath)
-		return err
+		return installServer(ctx, p.ProxyName(), proxy.BinPath)
 	})
 }
 

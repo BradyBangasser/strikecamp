@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strikecamp/internal/host/project"
 	"strings"
 
 	"strikecamp/internal/config"
@@ -178,7 +179,12 @@ func resolvePin(ctx context.Context, ref string) (string, error) {
 
 // pullPinned makes sure every pinned image is present.
 func (s *session) pullPinned(ctx context.Context) error {
+	// camp's own image (staging, proxies, build anchors) comes first.
+	pins := []string{project.DefaultImage}
 	for _, pin := range s.approved().Pins {
+		pins = append(pins, pin)
+	}
+	for _, pin := range pins {
 		ok, err := podman.Exists(ctx, podman.Image, pin)
 		if err != nil {
 			return err

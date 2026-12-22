@@ -27,6 +27,10 @@ func run() int {
 	// shared by every git call to the remote; closed when camp exits.
 	// Not for the hidden commands, which run inside containers.
 	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "_") {
+		if err := useEngine(); err != nil {
+			fmt.Fprintln(os.Stderr, "camp:", err)
+			return 1
+		}
 		ssh := &sshmux.Manager{Base: sshmux.BaseCommand(hostgit.UserSSHCommand(ctx)), Notice: os.Stderr, Pause: term.Pause}
 		hostgit.RemoteAuth = ssh.Env
 		defer ssh.Close()
@@ -60,10 +64,10 @@ Start with camp new (or camp open <git-url>). camp setup sets your defaults.`,
 			root.AddCommand(c)
 		}
 	}
-	add("projects", newCmd(), openCmd(), pushCmd(), closeCmd(), discardCmd(), doneCmd(), cleanCmd())
-	add("settings", setupCmd(), osCmd(), allowCmd(), toolsCmd(), packagesCmd())
+	add("projects", newCmd(), openCmd(), pushCmd(), closeCmd(), discardCmd(), doneCmd(), cleanCmd(), uninstallCmd())
+	add("settings", setupCmd(), engineCmd(), osCmd(), allowCmd(), toolsCmd(), packagesCmd())
 	add("tools", codeCmd(), browseCmd(), netlogCmd())
-	root.AddCommand(stagingServeCmd(), proxyServeCmd())
+	root.AddCommand(stagingServeCmd(), proxyServeCmd(), relayServeCmd(), netRelayServeCmd(), ptyCmd())
 	root.SetHelpCommandGroupID("tools")
 	root.SetCompletionCommandGroupID("tools")
 	root.InitDefaultCompletionCmd()

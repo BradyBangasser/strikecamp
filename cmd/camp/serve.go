@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"strikecamp/internal/sandbox/proxy"
+	"strikecamp/internal/sandbox/relay"
 	"strikecamp/internal/sandbox/staging"
 )
 
@@ -28,6 +29,27 @@ func proxyServeCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE:   func(cmd *cobra.Command, args []string) error { stopOnSignal(); return proxy.Serve() },
+	}
+}
+
+// relayServeCmd runs inside a port relay container only (Docker).
+func relayServeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "_relay-serve",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE:   func(cmd *cobra.Command, args []string) error { stopOnSignal(); return relay.Serve() },
+	}
+}
+
+// netRelayServeCmd runs inside Apptainer containers only: it connects
+// the container's loopback ports and camp's sockets.
+func netRelayServeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "_net-relay",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE:   func(cmd *cobra.Command, args []string) error { stopOnSignal(); return relay.ServeRoutes() },
 	}
 }
 

@@ -3,7 +3,9 @@ package flow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -83,18 +85,28 @@ func Clean(ctx context.Context, o CleanOptions) (*CleanResult, error) {
 	// Whatever camp made that no remaining project owns.
 	remaining, _ := project.Names()
 	for _, kind := range podman.Kinds {
-		found, err := podman.ListManaged(ctx, kind)
-		if err != nil {
-			return res, err
-		}
-		for _, name := range sortedKeys(found) {
-			proj := found[name]
-			if slices.Contains(remaining, proj) {
-				continue
+		// Images stack (a package layer is built on another), and podman
+		// won't delete one another is built on: repeat while that helps.
+		for pass := 0; pass < 4; pass++ {
+			found, err := podman.ListManaged(ctx, kind)
+			if err != nil {
+				return res, err
 			}
-			res.Leftovers = append(res.Leftovers, string(kind)+" "+name)
-			if !o.DryRun {
-				podman.Remove(ctx, kind, name, proj)
+			removed := false
+			for _, name := range sortedKeys(found) {
+				proj := found[name]
+				if slices.Contains(remaining, proj) {
+					continue
+				}
+				if pass == 0 {
+					res.Leftovers = append(res.Leftovers, string(kind)+" "+name)
+				}
+				if !o.DryRun && podman.Remove(ctx, kind, name, proj) == nil {
+					removed = true
+				}
+			}
+			if o.DryRun || !removed || kind != podman.Image {
+				break
 			}
 		}
 	}
@@ -117,4 +129,63 @@ func dirSize(dir string) int64 {
 		return nil
 	})
 	return n
+}
+
+// UninstallOptions control Uninstall.
+type UninstallOptions struct {
+	Force bool // delete projects even with unsaved work
+	Purge bool // also delete your settings (~/.config/strikecamp)
+	UI    UI
+}
+
+// UninstallResult says what Uninstall removed.
+type UninstallResult struct {
+	Clean    *CleanResult
+	Removed  []string // host folders deleted
+	Leftover []string // camp's labeled resources still there (should be none)
+}
+
+// Uninstall deletes every project as camp clean does (refusing, unless
+// Force, if any has unsaved work), then camp's state folder and, with
+// Purge, your camp settings. Only resources with camp's labels are
+// touched; the binary and completion files are the CLI's to remove.
+func Uninstall(ctx context.Context, o UninstallOptions) (*UninstallResult, error) {
+	res := &UninstallResult{}
+	c, err := Clean(ctx, CleanOptions{Force: o.Force, UI: o.UI})
+	res.Clean = c
+	if err != nil {
+		return res, err
+	}
+	if len(c.Kept) > 0 {
+		return res, fmt.Errorf("%d %s with unsaved work kept, so camp isn't uninstalled (save them, or --force)",
+			len(c.Kept), plural(len(c.Kept), "project", "projects"))
+	}
+	for _, kind := range podman.Kinds {
+		found, err := podman.ListManaged(ctx, kind)
+		if err != nil {
+			return res, err
+		}
+		for _, name := range sortedKeys(found) {
+			res.Leftover = append(res.Leftover, string(kind)+" "+name)
+		}
+	}
+	dirs := []func() (string, error){project.StateRoot}
+	if o.Purge {
+		dirs = append(dirs, project.ConfigDir)
+	}
+	for _, dir := range dirs {
+		d, err := dir()
+		if err != nil {
+			return res, err
+		}
+		if _, err := os.Stat(d); err != nil {
+			continue
+		}
+		c.HostFreed += dirSize(d)
+		if err := os.RemoveAll(d); err != nil {
+			return res, err
+		}
+		res.Removed = append(res.Removed, d)
+	}
+	return res, nil
 }

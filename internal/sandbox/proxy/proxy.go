@@ -21,6 +21,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strikecamp/internal/sandbox/relay"
 	"strings"
 	"time"
 
@@ -56,8 +57,12 @@ func Serve() error {
 	}
 	s := &Server{Allow: allow, Log: log.New(os.Stdout, "", log.LstdFlags)}
 	s.Log.Printf("START proxy on :%s, %d allowlist entries", Port, len(allow))
-	srv := &http.Server{Addr: ":" + Port, Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	return srv.ListenAndServe()
+	ln, err := relay.Listen(Port)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	return srv.Serve(ln)
 }
 
 // Allowed reports whether host matches an allowlist entry.

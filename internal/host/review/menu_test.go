@@ -86,13 +86,16 @@ func TestReadyBanner(t *testing.T) {
 	var b bytes.Buffer
 	term := NewTerminal(strings.NewReader(""), &b)
 	sum := &hostgit.Summary{Files: 142, Lines: 18320,
-		Langs:   []hostgit.LangShare{{Name: "Go", Lines: 11000}, {Name: "TypeScript", Lines: 4000}, {Name: "Markdown", Lines: 3000}, {Name: "YAML", Lines: 200}},
-		Top:     []string{"cmd/", "internal/", "docs/", "go.mod", "README.md", "evil\x1b]52;c;x\x07name"},
+		Langs: []hostgit.LangShare{{Name: "Go", Lines: 11000}, {Name: "TypeScript", Lines: 4000}, {Name: "Markdown", Lines: 3000}, {Name: "YAML", Lines: 200}},
+		Top:   []string{"cmd/", "internal/", "docs/", "go.mod", "README.md", "evil\x1b]52;c;x\x07name"},
+		Dirs: []hostgit.DirStat{{Name: "internal", Files: 100, Lines: 12000, Lang: "Go"}, {Name: "cmd", Files: 30, Lines: 3000, Lang: "Go"},
+			{Name: "docs", Files: 6, Lines: 30, Lang: "Markdown"}},
 		Commits: []hostgit.Commit{{Hash: "a1b2c3d", Author: "Ann", Subject: "Fix \x1b[2Jthe proxy", When: time.Now().Add(-3 * time.Hour)}}}
 	term.Ready("demo is ready", "main @ a1b2c3d", sum, []string{"port 3000 → http://127.0.0.1:41000"})
 	o := b.String()
 	for _, want := range []string{"● demo is ready  main @ a1b2c3d", "142 files · 18k lines   Go 60% · TypeScript 21% · Markdown 16%",
-		"cmd/  internal/  docs/  go.mod  README.md", "a1b2c3d  3h ago  ", "the proxy · Ann", "port 3000"} {
+		"├─ internal/  ██████████    100 files · Go", "├─ cmd/       ██▌            30 files · Go",
+		"├─ docs/      ▏               6 files · Markdown", "└─ go.mod  README.md  evil", "a1b2c3d  3h ago  ", "the proxy · Ann", "port 3000"} {
 		if !strings.Contains(o, want) {
 			t.Errorf("lacks %q:\n%s", want, o)
 		}
@@ -100,7 +103,7 @@ func TestReadyBanner(t *testing.T) {
 	if strings.Contains(o, "\x1b") || strings.Contains(o, "YAML") {
 		t.Errorf("control codes or a tiny language shown:\n%q", o)
 	}
-	if n := strings.Count(o, "\n"); n > 9 {
+	if n := strings.Count(o, "\n"); n > 13 {
 		t.Errorf("%d lines; keep it short:\n%s", n, o)
 	}
 }

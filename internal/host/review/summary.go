@@ -50,7 +50,7 @@ func RenderSummary(st Style, width int, title, ref string, s *hostgit.Summary, l
 	bar := st.Dim("│")
 	if s != nil {
 		for _, l := range SummaryLines(st, width-4, s) {
-			b.WriteString("  " + bar + " " + l + "\n")
+			b.WriteString(strings.TrimRight("  "+bar+" "+l, " ") + "\n")
 		}
 		if len(lines) > 0 {
 			b.WriteString("  " + bar + "\n")
@@ -87,23 +87,9 @@ func SummaryLines(st Style, w int, s *hostgit.Summary) []string {
 		text += "   " + strings.Join(langs, " · ")
 	}
 	out = append(out, clip(text, w))
-	if len(s.Top) > 0 {
-		var parts []string
-		used := 0
-		for i, e := range s.Top {
-			e = sanitize.String(e)
-			n := utf8.RuneCountInString(e) + 2
-			if i < len(s.Top)-1 && used+n > w-12 { // leave room for "+N more"
-				parts = append(parts, st.Dim(fmt.Sprintf("+%d more", len(s.Top)-i)))
-				break
-			}
-			used += n
-			if strings.HasSuffix(e, "/") {
-				e = st.Cyan(e)
-			}
-			parts = append(parts, e)
-		}
-		out = append(out, strings.Join(parts, "  "))
+	out = append(out, treeLines(st, w, s)...)
+	if len(s.Commits) > 0 && len(s.Top) > 0 {
+		out = append(out, "")
 	}
 	for _, c := range s.Commits {
 		when := ago(time.Since(c.When))
@@ -153,4 +139,91 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%dmo ago", int(d.Hours()/24/30))
 	}
 	return fmt.Sprintf("%dy ago", int(d.Hours()/24/365))
+}
+
+// treeMaxDirs is how many root folders the tree shows.
+const treeMaxDirs = 6
+
+// treeLines draws the root of the repo as a small tree: the biggest
+// folders, each with a bar for its share of the lines, its file count and
+// main language, then the root's files on one line.
+func treeLines(st Style, w int, s *hostgit.Summary) []string {
+	var files []string
+	for _, e := range s.Top {
+		if !strings.HasSuffix(e, "/") {
+			files = append(files, sanitize.String(e))
+		}
+	}
+	dirs := s.Dirs
+	more := 0
+	if len(dirs) > treeMaxDirs {
+		dirs, more = dirs[:treeMaxDirs], len(dirs)-treeMaxDirs
+	}
+	nameW, maxLines, maxFiles := 0, 0, 0
+	for _, d := range dirs {
+		nameW = max(nameW, min(utf8.RuneCountInString(sanitize.String(d.Name))+1, 18))
+		maxLines, maxFiles = max(maxLines, d.Lines), max(maxFiles, d.Files)
+	}
+	rows := len(dirs)
+	if more > 0 {
+		rows++
+	}
+	if len(files) > 0 {
+		rows++
+	}
+	var out []string
+	branch := func() string {
+		rows--
+		if rows == 0 {
+			return st.Dim("└─ ")
+		}
+		return st.Dim("├─ ")
+	}
+	for _, d := range dirs {
+		name := clip(sanitize.String(d.Name), nameW-1) + "/"
+		share, of := d.Lines, maxLines
+		if maxLines == 0 {
+			share, of = d.Files, maxFiles
+		}
+		line := branch() + st.Cyan(name) + strings.Repeat(" ", nameW-utf8.RuneCountInString(name)) + "  " +
+			st.Green(bar(share, of, 10)) + "  " + st.Dim(fmt.Sprintf("%5s %s", count(d.Files), plural(d.Files, "file ", "files")))
+		if d.Lang != "" {
+			line += st.Dim(" · " + sanitize.String(d.Lang))
+		}
+		out = append(out, line)
+	}
+	if more > 0 {
+		out = append(out, branch()+st.Dim(fmt.Sprintf("+%d more %s", more, plural(more, "folder", "folders"))))
+	}
+	if len(files) > 0 {
+		line, used := branch(), 3
+		for i, f := range files {
+			n := utf8.RuneCountInString(f) + 2
+			if i < len(files)-1 && used+n > w-10 {
+				line += st.Dim(fmt.Sprintf("+%d more", len(files)-i))
+				break
+			}
+			line += f + "  "
+			used += n
+		}
+		out = append(out, strings.TrimRight(line, " "))
+	}
+	return out
+}
+
+// bar is n/of as a bar of width cells (eighths of a cell), at least a
+// sliver for anything above zero, padded to width.
+func bar(n, of, width int) string {
+	if of <= 0 {
+		return strings.Repeat(" ", width)
+	}
+	eighths := n * width * 8 / of
+	if n > 0 && eighths == 0 {
+		eighths = 1
+	}
+	b := strings.Repeat("█", eighths/8)
+	if r := eighths % 8; r > 0 {
+		b += string([]rune("▏▎▍▌▋▊▉")[r-1])
+	}
+	return b + strings.Repeat(" ", width-utf8.RuneCountInString(b))
 }

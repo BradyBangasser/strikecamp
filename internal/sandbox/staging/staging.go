@@ -15,6 +15,7 @@ import (
 	"net/http/cgi"
 	"os"
 	"os/exec"
+	"strikecamp/internal/sandbox/relay"
 	"strings"
 	"time"
 
@@ -94,7 +95,11 @@ func Serve() error {
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<30)
 		backend.ServeHTTP(w, r)
 	})
-	srv := &http.Server{Addr: ":" + Port, Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	log.Printf("staging server listening on :%s", Port)
-	return srv.ListenAndServe()
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	ln, err := relay.Listen(Port)
+	if err != nil {
+		return err
+	}
+	log.Printf("staging server listening on %s", ln.Addr())
+	return srv.Serve(ln)
 }

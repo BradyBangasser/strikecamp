@@ -54,6 +54,11 @@ func TestSummarize(t *testing.T) {
 	if strings.Join(s.Top, " ") != "lib/ web/ Containerfile README.md logo.png main.go notes" {
 		t.Errorf("top %q", s.Top)
 	}
+	// lib/ has 4 Go lines, web/ 1 TypeScript line: biggest first.
+	if len(s.Dirs) != 2 || s.Dirs[0] != (DirStat{Name: "lib", Files: 1, Lines: 4, Lang: "Go"}) ||
+		s.Dirs[1] != (DirStat{Name: "web", Files: 1, Lines: 1, Lang: "TypeScript"}) {
+		t.Errorf("dirs %+v", s.Dirs)
+	}
 	if len(s.Commits) != 2 || s.Commits[0].Author != "Ann" || !strings.HasPrefix(s.Commits[0].Subject, "second") || s.Commits[1].Subject != "first" {
 		t.Errorf("commits %+v", s.Commits)
 	}

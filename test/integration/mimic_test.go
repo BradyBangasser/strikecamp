@@ -86,8 +86,9 @@ func TestTemplateRust(t *testing.T) {
 	if out := f.sh(`cargo build -q 2>&1 && ./target/debug/` + f.name); !strings.Contains(out, "Hello from "+f.name) {
 		t.Fatalf("cargo: %s", out)
 	}
+	// The template's dev image, and its language tools image on top.
 	images, _ := podman.ListOwned(f.ctx, podman.Image, f.name)
-	if len(images) != 1 {
+	if len(images) != 2 || !slices.ContainsFunc(images, func(i string) bool { return strings.HasPrefix(i, "localhost/camp-kit-") }) {
 		t.Fatalf("built images: %v", images)
 	}
 	f.close(&scriptUI{confirm: yes, approve: func(string, string) bool { return true }})
@@ -106,30 +107,31 @@ func TestTemplateRust(t *testing.T) {
 	}
 }
 
-// Opening a repo with a Cargo.toml offers the rust preset; a no is kept.
+// Opening a repo with a Cargo.toml offers to set up Rust (tools and
+// domains); a no is kept.
 func TestPresetSuggestion(t *testing.T) {
-	ui := &scriptUI{confirm: func(q string) bool { return !strings.Contains(q, "preset") }}
+	ui := &scriptUI{confirm: func(q string) bool { return !strings.Contains(q, "Set up") }}
 	f := newConfigFixture(t, project.NewOptions{}, map[string]string{"Cargo.toml": "[package]\nname = \"x\"\n", "package.json": "{}"}, ui)
 	asked := strings.Join(ui.asked, "\n")
-	if !strings.Contains(asked, "has Cargo.toml. Allow the rust preset (crates.io") || !strings.Contains(asked, "has package.json. Allow the node preset") {
+	if !strings.Contains(asked, "has Cargo.toml. Set up Rust?") || !strings.Contains(asked, "has package.json. Set up Node?") {
 		t.Fatalf("not offered:\n%s", asked)
 	}
 	p, _ := project.Load(f.name)
-	if len(p.Allowlist) != 0 || !slices.Equal(p.DeclinedPresets, []string{"rust", "node"}) {
-		t.Fatalf("after no: %v %v", p.Allowlist, p.DeclinedPresets)
+	if len(p.Allowlist) != 0 || len(p.Kits) != 0 || !slices.Equal(p.DeclinedPresets, []string{"rust", "node"}) {
+		t.Fatalf("after no: %v %v %v", p.Allowlist, p.Kits, p.DeclinedPresets)
 	}
 	ui2 := &scriptUI{confirm: yes}
 	if err := flow.Open(f.ctx, f.name, flow.OpenOptions{UI: ui2}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(ui2.asked, "\n"), "preset") {
+	if strings.Contains(strings.Join(ui2.asked, "\n"), "Set up") {
 		t.Errorf("asked again after no: %v", ui2.asked)
 	}
-	// Yes on a fresh project adds the domains.
+	// Yes on a fresh project adds the domains and the tools.
 	g := newConfigFixture(t, project.NewOptions{}, map[string]string{"go.mod": "module x\n"}, &scriptUI{confirm: yes})
 	p, _ = project.Load(g.name)
-	if !slices.Contains(p.Allowlist, "proxy.golang.org") {
-		t.Errorf("go preset not added: %v", p.Allowlist)
+	if !slices.Contains(p.Allowlist, "proxy.golang.org") || !slices.Contains(p.Kits, "go") {
+		t.Errorf("go not set up: %v %v", p.Allowlist, p.Kits)
 	}
 }
 

@@ -26,7 +26,7 @@ func (s *session) shellUser() *project.HostUser {
 // setupUser gives the host user a home and passwordless sudo in the dev
 // container (idempotent; runs as the container's root).
 func (s *session) setupUser(ctx context.Context, u *project.HostUser) error {
-	if u == nil {
+	if u == nil || !podman.Supported("sudo") { // Apptainer: you already, with a home of its own
 		return nil
 	}
 	script := fmt.Sprintf(`set -e
