@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"strikecamp/internal/host/podman"
+	"strikecamp/internal/host/project"
 	"strikecamp/internal/sandbox/proxy"
 	"strikecamp/internal/sanitize"
 )
@@ -73,7 +74,7 @@ func (s *session) proxyIP(ctx context.Context) (string, error) {
 // SetAllowlist replaces a project's allowlist in the host config. A running
 // proxy is replaced at once.
 func SetAllowlist(ctx context.Context, name string, allow []string) error {
-	s, err := load(name)
+	s, err := loadAny(name)
 	if err != nil {
 		return err
 	}
@@ -86,9 +87,52 @@ func SetAllowlist(ctx context.Context, name string, allow []string) error {
 	return nil
 }
 
+// SetRunAllow replaces what camp run's app may reach. A running proxy is
+// replaced at once.
+func SetRunAllow(ctx context.Context, name string, allow []string) error {
+	s, err := load(name)
+	if err != nil {
+		return err
+	}
+	if err := s.p.SetRunAllow(allow); err != nil {
+		return err
+	}
+	rs := &session{p: s.p.Sidecar(project.SidecarRun), g: s.g}
+	if running, err := podman.Running(ctx, rs.p.ProxyName()); err == nil && running {
+		return rs.ensureProxyAllow(ctx, allow)
+	}
+	return nil
+}
+
+// RunNetLog is NetLog for camp run: its builds and its app.
+func RunNetLog(ctx context.Context, name string) (string, error) {
+	s, err := load(name)
+	if err != nil {
+		return "", err
+	}
+	all := ""
+	for _, k := range []struct{ kind, title string }{{project.SidecarBuild, "builds"}, {project.SidecarRun, "the app"}} {
+		p := s.p.Sidecar(k.kind)
+		if err := podman.CheckOwned(ctx, podman.Container, p.ProxyName(), p.Name); errors.Is(err, podman.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return "", err
+		}
+		out, err := podman.Run(ctx, "logs", p.ProxyName())
+		if err != nil {
+			return "", err
+		}
+		all += "# " + k.title + "\n" + sanitize.String(out)
+	}
+	if all == "" {
+		return "", fmt.Errorf("camp run hasn't been used since %s was opened", name)
+	}
+	return all, nil
+}
+
 // NetLog returns the proxy's log of allowed and denied requests, sanitized.
 func NetLog(ctx context.Context, name string) (string, error) {
-	s, err := load(name)
+	s, err := loadAny(name)
 	if err != nil {
 		return "", err
 	}

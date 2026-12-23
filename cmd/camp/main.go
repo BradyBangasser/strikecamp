@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -16,6 +17,7 @@ import (
 	"strikecamp/internal/host/hostgit"
 	"strikecamp/internal/host/review"
 	"strikecamp/internal/host/sshmux"
+	"strikecamp/internal/sandbox/inner"
 )
 
 func main() { os.Exit(run()) }
@@ -26,7 +28,10 @@ func run() int {
 	// One SSH authentication per camp process (one security-key touch),
 	// shared by every git call to the remote; closed when camp exits.
 	// Not for the hidden commands, which run inside containers.
-	if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "_") {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "update") {
+		// Work without an engine: a broken one must not block an update.
+	} else if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "_") {
+		autoUpdate(os.Args[1:])
 		if err := useEngine(); err != nil {
 			fmt.Fprintln(os.Stderr, "camp:", err)
 			return 1
@@ -35,7 +40,15 @@ func run() int {
 		hostgit.RemoteAuth = ssh.Env
 		defer ssh.Close()
 	}
+	if len(os.Args) > 1 && os.Args[1] == "_inner" { // the camp command in a dev container
+		stop()
+		return inner.Main(os.Args[2:], os.Stdout, os.Stderr)
+	}
 	if err := newRoot().ExecuteContext(ctx); err != nil {
+		var code exitStatus
+		if errors.As(err, &code) {
+			return int(code)
+		}
 		fmt.Fprintln(os.Stderr, "camp:", err)
 		return 1
 	}
@@ -68,10 +81,10 @@ Start with camp new (or camp open <git-url>). camp setup sets your defaults.`,
 			root.AddCommand(c)
 		}
 	}
-	add("projects", newCmd(), openCmd(), pushCmd(), closeCmd(), discardCmd(), doneCmd(), cleanCmd(), uninstallCmd())
-	add("settings", setupCmd(), engineCmd(), osCmd(), allowCmd(), toolsCmd(), packagesCmd())
-	add("tools", codeCmd(), browseCmd(), netlogCmd())
-	root.AddCommand(stagingServeCmd(), proxyServeCmd(), relayServeCmd(), netRelayServeCmd(), ptyCmd())
+	add("projects", newCmd(), openCmd(), sandboxCmd(), runCmd(), stopCmd(), pushCmd(), closeCmd(), discardCmd(), doneCmd(), cleanCmd(), uninstallCmd())
+	add("settings", setupCmd(), engineCmd(), envCmd(), osCmd(), allowCmd(), toolsCmd(), packagesCmd())
+	add("tools", codeCmd(), browseCmd(), netlogCmd(), updateCmd())
+	root.AddCommand(stagingServeCmd(), proxyServeCmd(), relayServeCmd(), netRelayServeCmd(), ptyCmd(), innerSyncCmd(), innerAgentCmd(), updateBGCmd())
 	root.SetHelpCommandGroupID("tools")
 	root.SetCompletionCommandGroupID("tools")
 	root.InitDefaultCompletionCmd()

@@ -18,13 +18,21 @@ import (
 // addCompletions wires dynamic completion into the commands: project
 // names, OS keys, presets and templates. Nothing here starts a container.
 func addCompletions(root *cobra.Command) {
-	projects := func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
-		if len(args) > 0 {
-			return nil, cobra.ShellCompDirectiveNoFileComp
+	names := func(ok func(*project.Project) bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		return func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+			if len(args) > 0 {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			all, _ := project.Names()
+			return slices.DeleteFunc(all, func(n string) bool {
+				p, err := project.Load(n)
+				return err == nil && !ok(p)
+			}), cobra.ShellCompDirectiveNoFileComp
 		}
-		names, _ := project.Names()
-		return names, cobra.ShellCompDirectiveNoFileComp
 	}
+	anyKind := names(func(*project.Project) bool { return true })
+	projects := names(func(p *project.Project) bool { return !p.Sandbox })
+	sandboxes := names(func(p *project.Project) bool { return p.Sandbox })
 	oses := func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		var out []string
 		for _, o := range project.OSes {
@@ -44,7 +52,26 @@ func addCompletions(root *cobra.Command) {
 	}
 	for _, c := range root.Commands() {
 		switch c.Name() {
-		case "open", "push", "close", "discard", "done", "browse", "netlog", "code":
+		case "open", "browse", "netlog":
+			c.ValidArgsFunction = anyKind
+		case "sandbox":
+			c.ValidArgsFunction = sandboxes
+			for _, sub := range c.Commands() {
+				if sub.Name() == "rm" {
+					sub.ValidArgsFunction = sandboxes
+				}
+			}
+			c.RegisterFlagCompletionFunc("allow", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+				return presets(), cobra.ShellCompDirectiveNoFileComp
+			})
+			c.RegisterFlagCompletionFunc("tools", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+				var out []string
+				for _, k := range project.Kits {
+					out = append(out, k.Key+"\t"+k.Label)
+				}
+				return out, cobra.ShellCompDirectiveNoFileComp
+			})
+		case "push", "close", "discard", "done", "code", "run", "stop":
 			c.ValidArgsFunction = projects
 		case "os":
 			c.ValidArgsFunction = func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
@@ -53,10 +80,17 @@ func addCompletions(root *cobra.Command) {
 				}
 				return projects(cmd, args, s)
 			}
+		case "env":
+			c.ValidArgsFunction = func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
+				if len(args) == 1 {
+					return []string{"mine\tyour OS and packages", "repo\tthe repo's devcontainer.json"}, cobra.ShellCompDirectiveNoFileComp
+				}
+				return projects(cmd, args, s)
+			}
 		case "allow":
 			c.ValidArgsFunction = func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
 				if len(args) == 0 {
-					return projects(cmd, args, s)
+					return anyKind(cmd, args, s)
 				}
 				return presets(), cobra.ShellCompDirectiveNoFileComp
 			}

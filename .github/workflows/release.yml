@@ -76,6 +76,9 @@ jobs:
       - name: Vet and unit tests
         run: make test
 
+      - name: Check the install script
+        run: sh -n "$INSTALL_FILE"
+
   build:
     needs: [version, test]
     runs-on: ubuntu-latest
@@ -148,7 +151,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$TAG" dist/* Makefile "$INSTALL_FILE" \
+          # install.sh and camp update refuse a file that isn't in here.
+          (cd dist && sha256sum "${APP_NAME}"_* > checksums.txt)
+          cat dist/checksums.txt
+          gh release create "$TAG" dist/* "$INSTALL_FILE" \
             --target "$GITHUB_SHA" \
             --title "$TAG" \
+            --notes "Install: \`curl -fsSL https://github.com/$GH_REPO/releases/latest/download/$INSTALL_FILE | sh\`" \
             --generate-notes

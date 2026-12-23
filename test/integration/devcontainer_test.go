@@ -188,7 +188,7 @@ func newDeclinedFixture(t *testing.T, files map[string]string, ui *scriptUI) *fi
 	f.remote = filepath.Join(t.TempDir(), "remote.git")
 	f.hostGit("init", "--quiet", "--bare", "--initial-branch=main", f.remote)
 	f.commitRemote(files)
-	p, err := project.New(f.ctx, project.NewOptions{Name: f.name, Remote: f.remote})
+	p, err := project.New(f.ctx, project.NewOptions{Name: f.name, Remote: f.remote, RepoEnv: true})
 	if err != nil {
 		t.Fatal(err)
 	}

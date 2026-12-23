@@ -10,7 +10,6 @@ package config
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -150,7 +149,7 @@ func (ps *parser) note(format string, a ...any) {
 type Refused struct{ Reasons []string }
 
 func (e *Refused) Error() string {
-	return "the repo's dev container config can't be used:\n  - " + strings.Join(e.Reasons, "\n  - ")
+	return "the repo's container config can't be used:\n  - " + strings.Join(e.Reasons, "\n  - ")
 }
 
 // devcontainer.json keys camp understands. Others are ignored and noted.
@@ -674,64 +673,6 @@ func NormalizeImage(ref string) (string, error) {
 
 // Pinned reports whether ref is already pinned by digest.
 func Pinned(ref string) bool { return validate.Image(ref) == nil }
-
-// FromImages lists the external images a Dockerfile's FROM lines use.
-func FromImages(dockerfile string) ([]string, error) {
-	var out []string
-	_, err := rewriteFrom(dockerfile, func(img string) (string, error) {
-		out = append(out, img)
-		return img, nil
-	})
-	return out, err
-}
-
-// RewriteFrom replaces each external FROM image with pin(image).
-func RewriteFrom(dockerfile string, pin func(string) (string, error)) (string, error) {
-	return rewriteFrom(dockerfile, pin)
-}
-
-func rewriteFrom(dockerfile string, fn func(string) (string, error)) (string, error) {
-	stages := map[string]bool{}
-	lines := strings.Split(dockerfile, "\n")
-	for i, line := range lines {
-		f := strings.Fields(line)
-		if len(f) == 0 || !strings.EqualFold(f[0], "FROM") {
-			continue
-		}
-		if strings.HasSuffix(strings.TrimSpace(line), "\\") {
-			return "", errors.New("FROM lines can't continue onto the next line")
-		}
-		j := 1
-		for j < len(f) && strings.HasPrefix(f[j], "--") {
-			j++
-		}
-		if j == len(f) {
-			return "", errors.New("empty FROM line")
-		}
-		img := f[j]
-		earlier := stages[strings.ToLower(img)]
-		if j+2 < len(f) && strings.EqualFold(f[j+1], "AS") {
-			stages[strings.ToLower(f[j+2])] = true
-		}
-		if img == "scratch" || earlier {
-			continue
-		}
-		if strings.Contains(img, "$") {
-			return "", fmt.Errorf("FROM %s: variables in FROM aren't supported", img)
-		}
-		norm, err := NormalizeImage(img)
-		if err != nil {
-			return "", err
-		}
-		pinned, err := fn(norm)
-		if err != nil {
-			return "", err
-		}
-		f[j] = pinned
-		lines[i] = strings.Join(f, " ")
-	}
-	return strings.Join(lines, "\n"), nil
-}
 
 // StripJSONC removes // and /* */ comments and trailing commas, leaving
 // strings untouched, so encoding/json can read devcontainer.json.

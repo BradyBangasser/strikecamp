@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"strikecamp/internal/host/run"
@@ -138,6 +139,17 @@ func LabelArgs(project, role string) []string {
 	return a
 }
 
+// LabelList returns Labels as key=value pairs, in a stable order.
+func LabelList(project, role string) []string {
+	var out []string
+	for i, a := range LabelArgs(project, role) {
+		if i%2 == 1 {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // OwnedBy reports whether labels say a resource belongs to project.
 func OwnedBy(l map[string]string, project string) bool {
 	if l[LabelManaged] != "1" || l[LabelProject] != project {
@@ -151,11 +163,7 @@ func OwnedBy(l map[string]string, project string) bool {
 
 // LabelsOf inspects a resource and returns its labels, or ErrNotFound.
 func LabelsOf(ctx context.Context, kind Kind, name string) (map[string]string, error) {
-	format := "{{json .Labels}}"
-	if kind == Container {
-		format = "{{json .Config.Labels}}"
-	}
-	out, err := Run(ctx, string(kind), "inspect", "--format", format, name)
+	out, err := Run(ctx, string(kind), "inspect", "--format", labelsFormat(kind), name)
 	if err != nil {
 		// Only on failure, tell "missing" apart from other errors.
 		if exists, eerr := Exists(ctx, kind, name); eerr == nil && !exists {
@@ -244,7 +252,7 @@ func list(ctx context.Context, kind Kind, filters []string, keep func(map[string
 	case Network:
 		args = []string{"network", "ls", "--format", "{{.Name}}"}
 	case Image:
-		args = []string{"image", "ls", "--format", "{{.Repository}}:{{.Tag}}"}
+		args = []string{"image", "ls", "--format", "{{.Repository}}:{{.Tag}}|{{.ID}}"}
 	}
 	for _, f := range filters {
 		args = append(args, "--filter", f)
@@ -253,13 +261,24 @@ func list(ctx context.Context, kind Kind, filters []string, keep func(map[string
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, n := range strings.Fields(out) {
-		l, err := LabelsOf(ctx, kind, n)
-		if err != nil {
-			return nil, err
+	found := strings.Fields(out)
+	for i, n := range found {
+		if kind == Image {
+			// Layers a build cache keeps have no name: use their ID.
+			tag, id, _ := strings.Cut(n, "|")
+			if n = tag; strings.Contains(tag, "<none>") {
+				n = id
+			}
+			found[i] = n
 		}
-		if keep(l) {
+	}
+	all, err := labelsOfAll(ctx, kind, found)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for i, n := range found {
+		if l := all[i]; l != nil && keep(l) {
 			names = append(names, n)
 			for _, v := range visit {
 				v(n, l)
@@ -267,6 +286,83 @@ func list(ctx context.Context, kind Kind, filters []string, keep func(map[string
 		}
 	}
 	return names, nil
+}
+
+// labelsOfAll is LabelsOf for many resources, in one engine call if it can
+// be. One gone since it was listed (deleted by another camp, or an image
+// layer that went with its image) has nil labels.
+func labelsOfAll(ctx context.Context, kind Kind, names []string) ([]map[string]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	all := make([]map[string]string, len(names))
+	if engine != EngineApptainer {
+		args := append([]string{string(kind), "inspect", "--format", labelsFormat(kind)}, names...)
+		if out, err := Run(ctx, args...); err == nil {
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			ok := len(lines) == len(names)
+			for i := 0; ok && i < len(lines); i++ {
+				all[i] = map[string]string{}
+				ok = json.Unmarshal([]byte(lines[i]), &all[i]) == nil
+			}
+			if ok {
+				return all, nil
+			}
+		}
+	}
+	for i, n := range names {
+		l, err := LabelsOf(ctx, kind, n)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		all[i] = l
+	}
+	return all, nil
+}
+
+func labelsFormat(kind Kind) string {
+	if kind == Container {
+		return "{{json .Config.Labels}}"
+	}
+	return "{{json .Labels}}"
+}
+
+// Pid is the process ID of project's running container name, or 0 if it
+// exists but isn't running. Like CheckOwned, it fails for a missing
+// container or one that isn't the project's.
+func Pid(ctx context.Context, name, project string) (int, error) {
+	if engine != EngineApptainer {
+		out, err := Run(ctx, "container", "inspect", "--format", "{{.State.Running}} {{.State.Pid}} {{json .Config.Labels}}", name)
+		if f := strings.SplitN(strings.TrimSpace(out), " ", 3); err == nil && len(f) == 3 {
+			var l map[string]string
+			pid, perr := strconv.Atoi(f[1])
+			if perr == nil && json.Unmarshal([]byte(f[2]), &l) == nil && OwnedBy(l, project) {
+				if f[0] != "true" {
+					pid = 0
+				}
+				return pid, nil
+			}
+		}
+	}
+	if err := CheckOwned(ctx, Container, name, project); err != nil {
+		return 0, err
+	}
+	return 0, fmt.Errorf("can't tell whether %s is running", name)
+}
+
+// RunningOwned lists project's running containers.
+func RunningOwned(ctx context.Context, project string) ([]string, error) {
+	args := []string{"ps", "--format", "{{.Names}}"}
+	for k, v := range Labels(project, "") {
+		if k != LabelRole {
+			args = append(args, "--filter", "label="+k+"="+v)
+		}
+	}
+	out, err := Run(ctx, args...)
+	return strings.Fields(out), err
 }
 
 // EnsureVolume creates a labeled volume unless this project already owns it.

@@ -142,3 +142,16 @@ func ExtensionID(s string) error {
 	}
 	return nil
 }
+
+// IsHash256 reports whether s is a SHA-256 in lowercase hex.
+func IsHash256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}

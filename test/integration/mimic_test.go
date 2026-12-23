@@ -56,7 +56,7 @@ func TestTemplateRust(t *testing.T) {
 	f := &fixture{t: t, ctx: context.Background(), name: "t" + randHex(3)}
 	f.remote = filepath.Join(t.TempDir(), "remote.git")
 	f.hostGit("init", "--quiet", "--bare", "--initial-branch=main", f.remote)
-	p, err := project.New(f.ctx, project.NewOptions{Name: f.name, Remote: f.remote, OS: "fedora", Template: "rust"})
+	p, err := project.New(f.ctx, project.NewOptions{Name: f.name, Remote: f.remote, OS: "fedora", Template: "rust", RepoEnv: true})
 	if err != nil {
 		t.Fatal(err)
 	}

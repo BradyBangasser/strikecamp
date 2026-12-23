@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"strikecamp/internal/config"
 	"strikecamp/internal/host/dotfiles"
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
@@ -93,12 +94,10 @@ func displayName(p string) string {
 // recipeVersion changes the key when the install script changes.
 const recipeVersion = "10"
 
-// installScript runs as root in the build, with the package specs as
-// arguments. It prints "camp-missing: <pkg>" for packages it couldn't get.
-const installScript = `set -u
-if command -v dnf >/dev/null 2>&1; then
-  pm=dnf
-  # Fedora 41+ ships repo files in /usr/share/dnf5/repos.d; a same-named
+// dnfMirror and pacmanMirror point the package manager at the one mirror
+// the proxy allows.
+const (
+	dnfMirror = `  # Fedora 41+ ships repo files in /usr/share/dnf5/repos.d; a same-named
   # file in /etc/yum.repos.d overrides one there.
   mkdir -p /etc/yum.repos.d
   for f in /usr/share/dnf5/repos.d/*.repo; do
@@ -110,7 +109,17 @@ if command -v dnf >/dev/null 2>&1; then
       -e 's|^#baseurl=http://download.example/pub/fedora/linux|baseurl=https://dl.fedoraproject.org/pub/fedora/linux|' "$f"
     grep -q '^baseurl=' "$f" || sed -i 's/^enabled=1/enabled=0/' "$f"
   done
-  install() { dnf install -y -q --setopt=install_weak_deps=False --setopt=max_parallel_downloads=10 "$@"; }
+`
+	pacmanMirror = `  echo 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' > /etc/pacman.d/mirrorlist
+`
+)
+
+// installScript runs as root in the build, with the package specs as
+// arguments. It prints "camp-missing: <pkg>" for packages it couldn't get.
+const installScript = `set -u
+if command -v dnf >/dev/null 2>&1; then
+  pm=dnf
+` + dnfMirror + `  install() { dnf install -y -q --setopt=install_weak_deps=False --setopt=max_parallel_downloads=10 "$@"; }
 elif command -v apt-get >/dev/null 2>&1; then
   pm=apt
   export DEBIAN_FRONTEND=noninteractive
@@ -118,8 +127,7 @@ elif command -v apt-get >/dev/null 2>&1; then
   install() { apt-get install -y -q --no-install-recommends "$@"; }
 elif command -v pacman >/dev/null 2>&1; then
   pm=pacman
-  echo 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' > /etc/pacman.d/mirrorlist
-  pacman -Sy --noconfirm >/dev/null || { echo "camp: pacman -Sy failed" >&2; exit 1; }
+` + pacmanMirror + `  pacman -Sy --noconfirm >/dev/null || { echo "camp: pacman -Sy failed" >&2; exit 1; }
   install() { pacman -S --noconfirm --needed "$@"; }
 else
   echo "camp: the image has no dnf, apt-get or pacman" >&2; exit 1
@@ -522,4 +530,20 @@ func (s *session) addPersonal(ctx context.Context, ui UI, base string) string {
 func removePersonalOn(ctx context.Context, base string) {
 	k := sha256.Sum256([]byte(base))
 	removeOldPersonal(ctx, nil, hex.EncodeToString(k[:8]))
+}
+
+// Prebuild pulls your default OS and builds your package layer on it, the
+// image the dev container of every new project starts from.
+func Prebuild(ctx context.Context, ui UI) error {
+	o, err := project.FindOS(project.DefaultOSKey())
+	if err != nil {
+		return err
+	}
+	s := &session{p: &project.Project{Name: personalOwner, Image: o.Image}}
+	s.ap = &config.Approved{Plan: *config.Default(o.Image), Pins: map[string]string{o.Image: o.Image}}
+	if err := run1(ui, "Getting "+o.Label, func() error { return s.pullPinned(ctx) }); err != nil {
+		return err
+	}
+	s.addPersonal(ctx, ui, o.Image)
+	return nil
 }

@@ -11,6 +11,7 @@ import (
 
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
+	"strikecamp/internal/sandbox/checks"
 )
 
 // CleanOptions control camp clean.
@@ -47,7 +48,7 @@ func Clean(ctx context.Context, o CleanOptions) (*CleanResult, error) {
 		return nil, err
 	}
 	for _, name := range names {
-		s, err := load(name)
+		s, err := loadAny(name)
 		if err != nil {
 			res.Kept[name] = []string{err.Error()}
 			continue
@@ -55,7 +56,12 @@ func Clean(ctx context.Context, o CleanOptions) (*CleanResult, error) {
 		header(o.UI, "🧹", "Cleaning "+name)
 		size := dirSize(s.p.Dir())
 		pr := step(o.UI, "Checking for unsaved work")
-		problems, err := s.checkAll(ctx, DoneOptions{})
+		var problems checks.Problems
+		if s.p.Sandbox {
+			problems = checks.Problems{{Msg: "it's a saved sandbox (camp sandbox rm " + name + " deletes it)"}}
+		} else {
+			problems, err = s.checkAll(ctx, DoneOptions{})
+		}
 		msgs := problems.Messages()
 		if err != nil {
 			msgs = append(msgs, "check failed: "+err.Error())

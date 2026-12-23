@@ -11,6 +11,7 @@ import (
 
 	"strikecamp/internal/host/browser"
 	"strikecamp/internal/host/podman"
+	"strikecamp/internal/host/project"
 )
 
 // BrowseTarget is what a throwaway browser for a running project needs.
@@ -21,10 +22,16 @@ type BrowseTarget struct {
 
 // Target reads the project's published ports from Podman (what is actually
 // published, not what the config says). Only 127.0.0.1 bindings count.
+//
+// While camp run's app is up and publishes ports, it's the app's ports and
+// proxy (what the app itself may reach); otherwise the dev container's.
 func Target(ctx context.Context, name string) (*BrowseTarget, error) {
-	s, err := load(name)
+	s, err := loadAny(name)
 	if err != nil {
 		return nil, err
+	}
+	if t, err := s.runTarget(ctx); err != nil || t != nil {
+		return t, err
 	}
 	p := s.p
 	if running, err := podman.Running(ctx, p.ProxyName()); err != nil || !running {
@@ -52,6 +59,46 @@ func Target(ctx context.Context, name string) (*BrowseTarget, error) {
 		}
 		t.Ports = append(t.Ports, ports...)
 	}
+	return t, nil
+}
+
+// runTarget is the target for camp run's app, or nil if it isn't up.
+func (s *session) runTarget(ctx context.Context) (*BrowseTarget, error) {
+	if !podman.Supported("build") {
+		return nil, nil
+	}
+	r := &runner{s: s, rs: &session{p: s.p.Sidecar(project.SidecarRun), g: s.g}}
+	names, err := r.runContainers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	t := &BrowseTarget{}
+	ap, _ := r.rs.p.LoadApproved()
+	for _, n := range names {
+		if on, _ := podman.Running(ctx, n); !on {
+			continue
+		}
+		ports, err := loopbackPorts(ctx, n)
+		if err != nil {
+			return nil, err
+		}
+		if ap != nil && n == r.appName(&ap.Plan) {
+			t.Ports = append(ports, t.Ports...) // the app's first
+		} else {
+			t.Ports = append(t.Ports, ports...)
+		}
+	}
+	if len(t.Ports) == 0 {
+		return nil, nil
+	}
+	if err := podman.CheckOwned(ctx, podman.Container, r.rs.p.ProxyName(), s.p.Name); err != nil {
+		return nil, err
+	}
+	pp, err := loopbackPorts(ctx, r.rs.p.ProxyName())
+	if err != nil || len(pp) != 1 {
+		return nil, fmt.Errorf("proxy port: %v %v", pp, err)
+	}
+	t.ProxyPort = pp[0]
 	return t, nil
 }
 
@@ -101,7 +148,7 @@ func Browse(ctx context.Context, name string, o BrowseOptions) error {
 		return err
 	}
 	if len(t.Ports) == 0 {
-		return errors.New("the project publishes no ports (add forwardPorts to devcontainer.json, or camp new --port)")
+		return errors.New("the project publishes no ports (add forwardPorts to devcontainer.json, or --port when creating it)")
 	}
 	port := o.Port
 	if port == 0 {

@@ -346,7 +346,7 @@ func translate(args []string) ([]string, string) {
 			return ""
 		}
 		switch {
-		case a == "--env-host=false", a == "--http-proxy=false", a == "--layers=false", a == "--pull=never" && sub == "build":
+		case a == "--env-host=false", a == "--http-proxy=false", a == "--layers=false", a == "--layers=true", a == "--pull=never" && sub == "build":
 			continue
 		case a == "--userns":
 			if v := next(); v != "keep-id" {

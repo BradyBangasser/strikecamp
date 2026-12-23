@@ -28,7 +28,7 @@ func TestOSCatalog(t *testing.T) {
 	}
 	dc, _ := FindOS("devcontainer-debian")
 	dcj := func(img string) string {
-		f, err := (&Project{Name: "x", Image: img}).initialFiles()
+		f, err := (&Project{Name: "x", Image: img}).InitialFiles()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,7 +4,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"strikecamp/internal/config"
 )
+
+type repo map[string]string
+
+func (r repo) ReadFile(p string) ([]byte, bool, error) { s, ok := r[p]; return []byte(s), ok, nil }
 
 func TestRender(t *testing.T) {
 	const img = "registry.example/os@sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -34,6 +40,10 @@ func TestRender(t *testing.T) {
 		}
 		if dc["build"] == nil || dc["image"] != nil {
 			t.Errorf("%s: %v", tp.Key, dc)
+		}
+		run, err := config.LoadRun(repo(files), "demo")
+		if err != nil || run.Source != "Containerfile" || len(run.Dev.Ports) != len(tp.Ports) {
+			t.Errorf("%s: camp run: %+v %v", tp.Key, run, err)
 		}
 		for path, content := range files {
 			if strings.Contains(content, "{{") {

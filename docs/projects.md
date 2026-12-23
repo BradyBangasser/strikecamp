@@ -42,6 +42,10 @@ remote's first commit, authored by you:
 | node | nodejs, npm | 3000 |
 | python | python3, pip, venv | 8000 |
 
+Each but blank also has a `Containerfile` at the top, for `camp run`
+(`docs/run.md`); the ports are its. The rest of this section is about the
+dev container when it's the repo's (`camp env <name> repo`).
+
 The toolchain is installed by `.devcontainer/Containerfile` (`FROM` the
 chosen OS's pinned image) running `.devcontainer/install-packages.sh`
 with the OS's package manager. It's a normal Dev Containers build: it
@@ -205,12 +209,66 @@ to type the project's name (`--yes` skips that), then deletes the
 containers and volumes as `close` does. The remote isn't touched; `camp
 open` starts again from it. q or Ctrl-C in the menu keeps the project.
 
+## Sandboxes
+
+`camp sandbox` makes a container to play around in: your OS, packages and
+configs, sudo, a shell. There's no repo, remote, staging server or token, so
+nothing in it can be pushed.
+
+```
+camp sandbox                       a new one, named box-1, box-2, ...
+camp sandbox demo                  open demo, or make it
+camp sandbox --tools go,ripgrep    with languages or packages installed
+camp sandbox --rm                  delete it at the end without asking
+camp sandbox list | rm <name>
+```
+
+Leaving the shell asks: **Save** keeps the container, stopped, with what you
+installed; **Delete** removes it, its files and its images. q or Ctrl-C
+saves. camp never replaces a saved sandbox's container, so changes to your
+packages or configs reach only new ones. `camp clean` and `camp uninstall`
+treat a saved sandbox as unsaved work: they keep it unless `--force`.
+
+Its proxy allows the OS's package mirror and the registries of the languages
+in `--tools`; `camp allow <name> <domain>` adds more, also while it's open.
+`--os`, `--port` and `--allow` work as in `camp new`; `camp browse` and `camp
+netlog` work too. Commands about a repo refuse it. Not on Apptainer.
+
 ## Installing and uninstalling
 
-`./install.sh` (from the source folder) checks for rootless Podman and git
-(and says whether gh is there for `--create`), builds the static binary and
-installs it to `~/.local/bin/camp` (`--prefix DIR` for `DIR/bin`), with no
-sudo. It offers to run `camp setup`, which offers tab completion.
+```
+curl -fsSL https://github.com/BradyBangasser/strikecamp/releases/latest/download/install.sh | sh
+```
+
+`install.sh` checks for rootless Podman and git (and says whether gh is
+there for `--create`), downloads the latest release for your computer, checks
+its SHA-256 against the release's `checksums.txt` and installs it to
+`~/.local/bin/camp`, with no sudo. Options (after `sh -s --` when piped):
+`--prefix DIR` for `DIR/bin`, `--version vX.Y.Z`, `--source` to build the
+checkout it's in with Go instead. Run from a terminal, it offers `camp
+setup`, which offers tab completion.
+
+Releases are made by `.github/workflows/release.yml` on every push to main:
+the binaries, `checksums.txt` and `install.sh`.
+
+### Updates
+
+camp updates itself. At most once a day, when you run it in a terminal, it
+looks for a newer release in the background, checks it as `install.sh` does,
+makes sure it runs, and swaps it in with a rename. The next command uses it
+and says so. A session that's open keeps its own version. A failed update
+changes nothing and is tried again a day later.
+
+`camp update` does it now, `camp update --check` only looks, `camp update
+--auto off` turns the automatic part off (`STRIKECAMP_NO_UPDATE=1` does so for
+one command). Builds from source never update themselves, nor does a camp
+in a folder you can't write to.
+
+The checksum catches a damaged or swapped download. It doesn't protect you
+from someone who can publish releases in the GitHub repo: they could change
+`checksums.txt` too, and automatic updates would bring their camp to you.
+
+### Uninstalling
 
 `camp uninstall` asks you to type `uninstall`, then deletes every project as
 `camp clean` does. If any has unsaved work it stops there, with nothing of

@@ -99,6 +99,14 @@ func kitSpecs(keys []string) []string {
 	return specs
 }
 
+// toolSpecs are the package specs of the project's own tools: its
+// languages and, in a sandbox, the packages it was made with.
+func (s *session) toolSpecs() []string {
+	specs := append(kitSpecs(s.p.Kits), s.p.Packages...)
+	slices.Sort(specs)
+	return slices.Compact(specs)
+}
+
 // codeExtensions are what VS Code installs: the repo's own list
 // (customizations.vscode.extensions, approved with its config) and the
 // project's languages'.
@@ -125,7 +133,7 @@ const kitRepo = "localhost/camp-kit-"
 // project's own (kept through close, deleted by done), built through the
 // package build proxy, which reaches only the distro's mirrors.
 func (s *session) kitImage(ctx context.Context, from string, detail func(string)) (string, []string, bool, error) {
-	specs := kitSpecs(s.p.Kits)
+	specs := s.toolSpecs()
 	if len(specs) == 0 {
 		return from, nil, false, nil
 	}
@@ -185,17 +193,17 @@ func (s *session) removeOldKits(ctx context.Context, keep string) {
 // addKits is the open step for the project's languages. Like your
 // packages, they never block opening.
 func (s *session) addKits(ctx context.Context, ui UI, from string) string {
-	if len(s.p.Kits) == 0 || !podman.Supported("build") {
+	if len(s.toolSpecs()) == 0 || !podman.Supported("build") {
 		return from
 	}
-	pr := step(ui, "Adding language tools")
+	pr := step(ui, "Adding tools")
 	img, missing, built, err := s.kitImage(ctx, from, pr.Detail)
 	if err != nil {
 		pr.Done(err)
-		review.WarnOn(ui, "the language tools weren't added; opening without them: "+err.Error())
+		review.WarnOn(ui, "the tools weren't added; opening without them: "+err.Error())
 		return from
 	}
-	note := strings.Join(s.p.Kits, ", ")
+	note := strings.Join(slices.Concat(s.p.Kits, s.p.Packages), ", ")
 	if built {
 		note += " (built)"
 	}

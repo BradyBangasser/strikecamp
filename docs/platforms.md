@@ -28,8 +28,8 @@ of its own, `strikecamp`, never your default podman machine:
   address): after each start it tries every published port on each of
   the Mac's other addresses and stops the container if one connects.
 - **camp's servers in containers:** the macOS binary carries a static
-  Linux arm64 build of camp (`make build-macos`, or `./install.sh` on a
-  Mac), written to camp's state folder and used for staging, the proxies
+  Linux arm64 build of camp (`make build-macos`, or `./install.sh --source`
+  on a Mac), written to camp's state folder and used for staging, the proxies
   and relays.
 - **Images:** every OS in the catalog has an arm64 build except Arch
   Linux, which isn't offered on Apple silicon. camp's helper image is

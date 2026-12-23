@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"strikecamp/internal/config"
 	"strikecamp/internal/host/hostgit"
 	"strikecamp/internal/host/podman"
+	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
 	"strikecamp/internal/sandbox/staging"
 	"strikecamp/internal/sanitize"
@@ -150,22 +152,10 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 		return nil
 	}
 	stopCode := s.openCodeWindow(ctx, ui, o)
-	code, quick, dropped := s.shell(ctx, false)
-	if quick && code != 0 && code != 130 && ctx.Err() == nil {
-		// The shell died as it started: almost always a startup file
-		// (exec of a missing program, set -e, exit). Don't treat it as
-		// the user leaving.
-		review.WarnOn(ui, fmt.Sprintf("your shell closed as it started (exit status %d); a startup file such as ~/.bashrc probably ran something the dev image doesn't have", code))
-		if ok, err := ui.Confirm("Open a plain shell without your startup files?", true); err != nil {
-			return err
-		} else if ok {
-			_, _, d := s.shell(ctx, true)
-			dropped += d
-		}
-	}
-	stopCode()
-	if dropped > 0 {
-		review.WarnOn(ui, fmt.Sprintf("camp blocked %d terminal control %s from the container (clipboard, links, terminal queries)", dropped, plural(int(dropped), "sequence", "sequences")))
+	stopInner := s.serveShells(ctx)
+	err = s.attach(ctx, ui, func() { stopCode(); stopInner() })
+	if err != nil {
+		return err
 	}
 
 	header(ui, "⛺", "Leaving "+p.Name)
@@ -180,6 +170,57 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 		return Discard(ctx, name, DiscardOptions{UI: ui})
 	}
 	return CloseAndReport(ctx, name, ui)
+}
+
+// attach runs the interactive shell until the user leaves it, then ended.
+func (s *session) attach(ctx context.Context, ui UI, ended func()) error {
+	defer ended()
+	code, quick, dropped := s.shell(ctx, false)
+	if quick && code != 0 && code != 130 && ctx.Err() == nil {
+		// The shell died as it started: almost always a startup file
+		// (exec of a missing program, set -e, exit). Don't treat it as
+		// the user leaving.
+		review.WarnOn(ui, fmt.Sprintf("your shell closed as it started (exit status %d); a startup file such as ~/.bashrc probably ran something the dev image doesn't have", code))
+		if ok, err := ui.Confirm("Open a plain shell without your startup files?", true); err != nil {
+			return err
+		} else if ok {
+			_, _, d := s.shell(ctx, true)
+			dropped += d
+		}
+	}
+	if dropped > 0 {
+		review.WarnOn(ui, fmt.Sprintf("camp blocked %d terminal control %s from the container (clipboard, links, terminal queries)", dropped, plural(int(dropped), "sequence", "sequences")))
+	}
+	return nil
+}
+
+// serveShells answers the camp command in the dev container and the VS Code
+// sidecar while the shell is up, and builds the run image ahead of the
+// first camp run. The returned func ends all of it.
+func (s *session) serveShells(ctx context.Context) func() {
+	if !podman.Supported("build") {
+		return func() {}
+	}
+	stops := []func(){ServeInner(ctx, s.p.Name, s.p.ShellName())}
+	if code := s.p.Sidecar(project.SidecarCode).SidecarName(); podman.CheckOwned(ctx, podman.Container, code, s.p.Name) == nil {
+		stops = append(stops, ServeInner(ctx, s.p.Name, code))
+	}
+	wctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Warm(wctx, s.p.Name) // camp run reports what's wrong, if anything is
+	}()
+	return func() {
+		cancel()
+		<-done
+		var wg sync.WaitGroup
+		for _, stop := range stops {
+			wg.Add(1)
+			go func() { defer wg.Done(); stop() }()
+		}
+		wg.Wait()
+	}
 }
 
 const (
@@ -312,6 +353,9 @@ func (s *session) readyBanner(ctx context.Context, ui UI, shell bool) {
 	if ok, _ := podman.Running(ctx, s.p.Sidecar("code").SidecarName()); ok {
 		lines = append(lines, "VS Code: its own window (camp code "+s.p.Name+" reopens it)")
 	}
+	if shell && podman.Supported("build") {
+		lines = append(lines, "camp run builds and runs your working files in a container of their own (also camp run "+s.p.Name+" on your computer)")
+	}
 	if shell {
 		if wip, _ := s.g.RevParse(ctx, hostgit.RemoteRefs+"heads/"+s.p.WIPBranch()); wip != "" {
 			lines = append(lines, "work saved by a previous exit is on "+s.p.WIPBranch()+": git switch "+s.p.WIPBranch())
@@ -354,16 +398,8 @@ func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
 	if _, err := podman.Run(ctx, "exec", p.ShellName(), "test", "-e", config.Workspace); err == nil {
 		return false, nil
 	}
-	owner := ""
-	if u := s.execUser(); u != nil {
-		owner = u[1]
-	} else if hu := s.shellUser(); hu != nil {
-		owner = fmt.Sprintf("%d:%d", hu.UID, hu.GID)
-	}
-	if owner != "" && podman.Supported("sudo") { // on Apptainer /work is already yours
-		if _, err := podman.Run(ctx, "exec", "--user", "0", p.ShellName(), "chown", owner, "/work"); err != nil {
-			return false, fmt.Errorf("give /work to %s: %w", owner, err)
-		}
+	if err := s.ownWork(ctx); err != nil {
+		return false, err
 	}
 	tok, err := p.Token()
 	if err != nil {
@@ -375,6 +411,22 @@ func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("clone into work volume: %w", err)
 	}
 	return true, nil
+}
+
+// ownWork gives the shell user the work volume.
+func (s *session) ownWork(ctx context.Context) error {
+	owner := ""
+	if u := s.execUser(); u != nil {
+		owner = u[1]
+	} else if hu := s.shellUser(); hu != nil {
+		owner = fmt.Sprintf("%d:%d", hu.UID, hu.GID)
+	}
+	if owner != "" && podman.Supported("sudo") { // on Apptainer /work is already yours
+		if _, err := podman.Run(ctx, "exec", "--user", "0", s.p.ShellName(), "chown", owner, "/work"); err != nil {
+			return fmt.Errorf("give /work to %s: %w", owner, err)
+		}
+	}
+	return nil
 }
 
 // summaryFile is where the dev shell finds the project summary. On

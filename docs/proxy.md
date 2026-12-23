@@ -72,6 +72,8 @@ container has `/run/secrets` mounted.
   adds entries, and `--remove` takes them out. A running proxy is replaced at
   once.
 - `camp netlog <n>`
+- `--run` on either is about `camp run`: its app has an allowlist of its own,
+  empty at first; its builds use the project's (`docs/run.md`).
 
 The allowlist and ports live in the host's `project.json`, never in the repo.
 Reading them from `devcontainer.json`, with a diff-and-approve step, is part of

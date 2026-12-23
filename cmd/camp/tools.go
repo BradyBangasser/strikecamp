@@ -26,6 +26,9 @@ func toolsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := p.NotSandbox(); err != nil {
+				return err
+			}
 			out := cmd.OutOrStdout()
 			if len(args) == 1 {
 				if len(p.Kits) == 0 {

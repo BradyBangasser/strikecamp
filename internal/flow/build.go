@@ -4,8 +4,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,9 +11,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"strikecamp/internal/config"
 	"strikecamp/internal/host/podman"
+	"strikecamp/internal/host/project"
 )
 
 func proxyImage() string { return serverImage() }
@@ -31,12 +31,7 @@ func (s *session) imageFor(ctx context.Context, c *config.Container) (string, er
 		}
 		return pin, nil
 	}
-	text, err := config.RewriteFrom(c.Build.Text, func(img string) (string, error) {
-		if pin := a.Pins[img]; pin != "" {
-			return pin, nil
-		}
-		return "", fmt.Errorf("%s: FROM %s has no approved pin", c.Build.Dockerfile, img)
-	})
+	text, err := rewriteBuild(c, a.Pins, nil)
 	if err != nil {
 		return "", err
 	}
@@ -44,17 +39,7 @@ func (s *session) imageFor(ctx context.Context, c *config.Container) (string, er
 	if err != nil || tree == "" {
 		return "", fmt.Errorf("%s: build context %q not in the repo", c.Name, c.Build.Context)
 	}
-	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00", text, tree, c.Build.Target)
-	keys := make([]string, 0, len(c.Build.Args))
-	for k := range c.Build.Args {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		fmt.Fprintf(h, "%s=%s\x00", k, c.Build.Args[k])
-	}
-	tag := s.p.BuildTag(hex.EncodeToString(h.Sum(nil))[:16])
+	tag := s.p.BuildTag(buildHash(text, tree, c.Build))
 	switch err := podman.CheckOwned(ctx, podman.Image, tag, s.p.Name); {
 	case err == nil:
 		return tag, nil
@@ -67,31 +52,80 @@ func (s *session) imageFor(ctx context.Context, c *config.Container) (string, er
 	return tag, nil
 }
 
-// build runs podman build inside an anchor container's network namespace,
-// so the build's only way out is the proxy. The context is the build
-// directory of the approved commit, from the host bare repo.
+// rewriteBuild is c's Dockerfile with every image it uses replaced by its
+// approved pin, and labels (if any) on every layer.
+func rewriteBuild(c *config.Container, pins map[string]string, labels []string) (string, error) {
+	return config.RewriteBuild(c.Build.Text, config.Rewrite{
+		Pin: func(img string) (string, error) {
+			if pin := pins[img]; pin != "" {
+				return pin, nil
+			}
+			return "", fmt.Errorf("%s: %s has no approved pin", c.Build.Dockerfile, img)
+		},
+		Labels:     labels,
+		DropCaches: !podman.CachesPerProject(),
+	})
+}
+
+// build builds an image from the approved commit: the context is its build
+// directory, from the host bare repo.
 func (s *session) build(ctx context.Context, tag, dockerfile string, b *config.Build) error {
-	p := s.p
-	if err := s.ensureProxy(ctx); err != nil {
-		return err
-	}
-	ip, err := s.proxyIP(ctx)
+	netns, ip, err := s.buildNet(ctx, s.allowlist(), false)
 	if err != nil {
 		return err
 	}
-	if err := podman.Remove(ctx, podman.Container, p.BuildAnchor(), p.Name); err != nil {
-		return err
-	}
-	if _, err := podman.Run(ctx, anchorArgs(p)...); err != nil {
-		return err
-	}
-	defer podman.Remove(context.WithoutCancel(ctx), podman.Container, p.BuildAnchor(), p.Name)
-	pid, err := podman.Run(ctx, "container", "inspect", "--format", "{{.State.Pid}}", p.BuildAnchor())
-	pid = strings.TrimSpace(pid)
-	if err != nil || pid == "" || pid == "0" {
-		return fmt.Errorf("build anchor not running: %v", err)
-	}
+	defer podman.Remove(context.WithoutCancel(ctx), podman.Container, s.p.BuildAnchor(), s.p.Name)
 	dir, err := os.MkdirTemp("", "camp-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tarball, err := s.g.Archive(ctx, s.rev, b.Context)
+	if err != nil {
+		return err
+	}
+	if err := extract(tarball, dir); err != nil {
+		return fmt.Errorf("build context: %w", err)
+	}
+	return buildImage(ctx, s.p, netns, ip, tag, dockerfile, dir, b, false, nil)
+}
+
+// buildNet starts the project's proxy and the anchor container whose
+// network namespace a build joins, so the build's only way out is the
+// proxy. reuse keeps an anchor that's already up.
+func (s *session) buildNet(ctx context.Context, allow []string, reuse bool) (netns, proxyIP string, err error) {
+	p := s.p
+	if err := s.ensureProxyAllow(ctx, allow); err != nil {
+		return "", "", fmt.Errorf("build proxy: %w", err)
+	}
+	if proxyIP, err = s.proxyIP(ctx); err != nil {
+		return "", "", err
+	}
+	pid := 0
+	if reuse {
+		pid, _ = podman.Pid(ctx, p.BuildAnchor(), p.Name)
+	}
+	if pid == 0 {
+		if err := podman.Remove(ctx, podman.Container, p.BuildAnchor(), p.Name); err != nil {
+			return "", "", err
+		}
+		if _, err := podman.Run(ctx, anchorArgs(p)...); err != nil {
+			return "", "", err
+		}
+		if pid, err = podman.Pid(ctx, p.BuildAnchor(), p.Name); err != nil || pid == 0 {
+			return "", "", fmt.Errorf("build anchor not running: %v", err)
+		}
+	}
+	return fmt.Sprintf("/proc/%d/ns/net", pid), proxyIP, nil
+}
+
+// buildImage runs one build in netns. cached keeps and reuses its layers,
+// which needs a dockerfile labeled for the project (config.Rewrite).
+func buildImage(ctx context.Context, p *project.Project, netns, proxyIP, tag, dockerfile, contextDir string, b *config.Build, cached bool, out io.Writer) error {
+	if err := checkTriggers(ctx, dockerfile); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "camp-dockerfile-")
 	if err != nil {
 		return err
 	}
@@ -100,20 +134,42 @@ func (s *session) build(ctx context.Context, tag, dockerfile string, b *config.B
 	if err := os.WriteFile(df, []byte(dockerfile), 0o600); err != nil {
 		return err
 	}
-	ctxDir := filepath.Join(dir, "context")
-	if err := os.Mkdir(ctxDir, 0o700); err != nil {
-		return err
+	args := buildArgs(p, netns, proxyIP, tag, df, contextDir, b)
+	if cached {
+		args = slices.DeleteFunc(args, func(a string) bool { return a == "--layers=false" || a == "--no-cache" })
+		args = slices.Insert(args, 1, "--layers=true")
 	}
-	tarball, err := s.g.Archive(ctx, s.rev, b.Context)
+	return podman.Build(ctx, p.CacheDir(), out, args...)
+}
+
+// checkTriggers refuses base images with ONBUILD instructions that name
+// other images: the builder would run them, with images nobody approved.
+// It reads the image's history, which an image's author could falsify; the
+// names of other projects' images are hashes they can't know.
+func checkTriggers(ctx context.Context, dockerfile string) error {
+	imgs, err := config.FromImages(dockerfile)
 	if err != nil {
 		return err
 	}
-	if err := extract(tarball, ctxDir); err != nil {
-		return fmt.Errorf("build context: %w", err)
+	for _, img := range imgs {
+		if _, ok := triggerFree.Load(img); ok {
+			continue // pinned by digest: its history can't change
+		}
+		out, err := podman.Run(ctx, "history", "--no-trunc", "--format", "{{.CreatedBy}}", img)
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if l = strings.ToLower(l); strings.Contains(l, "onbuild") && strings.Contains(l, "from=") {
+				return fmt.Errorf("the image %s runs ONBUILD instructions that copy from other images; that isn't supported", img)
+			}
+		}
+		triggerFree.Store(img, true)
 	}
-	_, err = podman.Run(ctx, buildArgs(p, "/proc/"+pid+"/ns/net", ip, tag, df, ctxDir, b)...)
-	return err
+	return nil
 }
+
+var triggerFree sync.Map // images checkTriggers has passed
 
 // extract unpacks a git archive into dir: directories and regular files
 // only. Symlinks are skipped, so nothing written can point outside dir.

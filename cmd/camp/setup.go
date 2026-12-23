@@ -191,8 +191,24 @@ func setupSteps(ctx context.Context, w *prompter) error {
 		w.note("previous version kept: %s", bk)
 	}
 	offerCompletion(w)
+	offerPrebuild(ctx, w)
 	w.say("")
 	return nil
+}
+
+// prebuild builds your dev image; tests replace it.
+var prebuild = flow.Prebuild
+
+// offerPrebuild builds the image every new project's dev container uses,
+// so the first camp open doesn't have to.
+func offerPrebuild(ctx context.Context, w *prompter) {
+	ok, err := w.t.Confirm("  Build your dev image now? (every project uses it; the first camp open does it otherwise)", true)
+	if err != nil || !ok {
+		return
+	}
+	if err := prebuild(ctx, term); err != nil {
+		w.bad(err.Error())
+	}
 }
 
 // offerCompletion asks to install tab completion if it isn't yet.

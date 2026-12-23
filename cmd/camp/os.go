@@ -19,8 +19,8 @@ camp os <name>        show a project's OS
 camp os <name> <os>   switch it; --image takes any image pinned by digest
 
 The next camp open recreates the dev container on the new OS; the work volume,
-and your work in it, is kept. A devcontainer.json in the repo that names an
-image still wins.`,
+and your work in it, is kept. If the project uses the repo's environment (camp
+env <name> repo), a devcontainer.json that names an image still wins.`,
 		Args: cobra.RangeArgs(0, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st := term.Style()
@@ -34,6 +34,9 @@ image still wins.`,
 			}
 			p, err := project.Load(args[0])
 			if err != nil {
+				return err
+			}
+			if err := p.NotSandbox(); err != nil {
 				return err
 			}
 			if len(args) == 1 && image == "" {

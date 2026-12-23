@@ -272,7 +272,7 @@ func staticBinary() (string, error) {
 	path := os.Getenv("STRIKECAMP_SERVER_BIN")
 	if path == "" {
 		var err error
-		if path, err = os.Executable(); err != nil {
+		if path, err = ownBinary(); err != nil {
 			return "", err
 		}
 	}

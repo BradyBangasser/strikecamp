@@ -55,10 +55,24 @@ type Project struct {
 	// Kits are the languages set up in the project: tools in its image,
 	// extensions in VS Code (project/kits.go).
 	Kits []string `json:"kits,omitempty"`
+	// Env is whose dev container the project uses: EnvMine (your OS and
+	// packages; new projects) or "" (the repo's devcontainer.json, as in
+	// projects from before camp run).
+	Env string `json:"env,omitempty"`
+	// RunAllow is what the app camp run starts may reach.
+	RunAllow []string `json:"run_allow,omitempty"`
+	// Sandbox is a container to play in, with no repo: no remote, staging
+	// server or token, so nothing in it can be pushed (sandbox.go).
+	Sandbox bool `json:"sandbox,omitempty"`
+	// Packages are a sandbox's extra distro packages.
+	Packages []string `json:"packages,omitempty"`
 
 	dir     string
 	sidecar string
 }
+
+// EnvMine: the dev container is yours, whatever the repo's config says.
+const EnvMine = "mine"
 
 // StateRoot is camp's data folder: projects, bare repos, tokens.
 func StateRoot() (string, error) { return stateRoot() }
@@ -126,15 +140,37 @@ func (p *Project) SidecarName() string { return p.prefix() }
 func (p *Project) tokenFile() string   { return filepath.Join(p.dir, "staging-token") }
 
 // BuildTag names an image built for this project; hash identifies its inputs.
-func (p *Project) BuildTag(hash string) string { return "localhost/camp-" + p.Name + ":" + hash }
+func (p *Project) BuildTag(hash string) string { return "localhost/" + p.prefix() + ":" + hash }
 
 // ServiceName is the container for a compose service.
-func (p *Project) ServiceName(svc string) string { return "camp-" + p.Name + "-svc-" + svc }
+func (p *Project) ServiceName(svc string) string { return p.prefix() + "-svc-" + svc }
 
 // DataVolume is the Podman volume for a compose named volume.
-func (p *Project) DataVolume(vol string) string { return "camp-" + p.Name + "-vol-" + vol }
+func (p *Project) DataVolume(vol string) string { return p.prefix() + "-vol-" + vol }
 
-func (p *Project) approvedFile() string { return filepath.Join(p.dir, "approved.json") }
+// The kinds of sidecar.
+const (
+	SidecarCode  = "code"  // VS Code
+	SidecarRun   = "run"   // the app camp run starts
+	SidecarBuild = "build" // where its image is built
+)
+
+// approvedFile holds the approved dev container config, or for the run
+// sidecar the approved run config.
+func (p *Project) approvedFile() string {
+	if p.sidecar == SidecarRun {
+		return filepath.Join(p.dir, "approved-run.json")
+	}
+	return filepath.Join(p.dir, "approved.json")
+}
+
+// SyncDir is the host's copy of the working files camp run builds from.
+// It holds only regular files camp wrote; nothing in it is ever run.
+func (p *Project) SyncDir() string { return filepath.Join(p.dir, "run") }
+
+// CacheDir is where builds keep this project's RUN --mount=type=cache
+// folders (as the builder's TMPDIR), apart from every other project's.
+func (p *Project) CacheDir() string { return filepath.Join(p.dir, "build-cache") }
 
 // LoadApproved returns the approved dev container plan, or nil if none.
 func (p *Project) LoadApproved() (*config.Approved, error) {
@@ -168,6 +204,9 @@ func (p *Project) SaveApproved(a *config.Approved) error {
 
 // IsClosed reports whether the project has been saved down to host config.
 func (p *Project) IsClosed() bool {
+	if p.Sandbox {
+		return false // it has no repo to come back from
+	}
 	_, err := os.Stat(p.BareDir())
 	return err != nil
 }
@@ -189,11 +228,14 @@ func Load(name string) (*Project, error) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return nil, fmt.Errorf("project.json: %w", err)
 	}
-	if p.Name != name || validate.Image(p.Image) != nil || validate.Branch(p.Branch) != nil || p.Remote == "" {
+	if p.Name != name || validate.Image(p.Image) != nil || validate.Branch(p.Branch) != nil || (p.Remote == "") != p.Sandbox {
 		return nil, fmt.Errorf("project.json for %q is invalid", name)
 	}
-	if err := validateNetwork(p.Allowlist, p.Ports); err != nil {
+	if err := validateNetwork(append(slices.Clone(p.Allowlist), p.RunAllow...), p.Ports); err != nil {
 		return nil, fmt.Errorf("project.json for %q: %w", name, err)
+	}
+	if p.Env != "" && p.Env != EnvMine {
+		return nil, fmt.Errorf("project.json for %q: unknown env", name)
 	}
 	p.dir = dir
 	return &p, nil
@@ -238,6 +280,15 @@ func (p *Project) SetAllowlist(allow []string) error {
 	return p.Save()
 }
 
+// SetRunAllow validates and saves what camp run's app may reach.
+func (p *Project) SetRunAllow(allow []string) error {
+	if err := validateNetwork(allow, nil); err != nil {
+		return err
+	}
+	p.RunAllow = allow
+	return p.Save()
+}
+
 // SetImage changes the project's image (the default dev image when the repo
 // names none, and the image done's checks run in). It must be pinned.
 func (p *Project) SetImage(img string) error {
@@ -260,6 +311,9 @@ type NewOptions struct {
 	// Template is a key from templates.List, for an empty remote's first
 	// commit; its presets and ports are added to Allow and Ports.
 	Template string
+	// RepoEnv uses the repo's devcontainer.json for the dev container
+	// instead of your own environment.
+	RepoEnv bool
 }
 
 // UserHome is the home folder camp reads your configs from (git identity,
@@ -309,6 +363,9 @@ func New(ctx context.Context, o NewOptions) (*Project, error) {
 			}
 		}
 		for _, port := range t.Ports {
+			if !o.RepoEnv {
+				break // the app's own container publishes them (EXPOSE)
+			}
 			if !slices.Contains(o.Ports, port) {
 				o.Ports = append(o.Ports, port)
 			}
@@ -344,6 +401,9 @@ func New(ctx context.Context, o NewOptions) (*Project, error) {
 	}
 	p := &Project{Name: o.Name, Remote: o.Remote, Branch: o.Branch, Image: o.Image,
 		Allowlist: o.Allow, Ports: o.Ports, CreatedAt: time.Now().UTC(), Template: t.Key, Kits: kits, dir: dir}
+	if !o.RepoEnv {
+		p.Env = EnvMine
+	}
 	ok := false
 	defer func() {
 		if !ok {
@@ -406,13 +466,18 @@ func (p *Project) EnsureBare(ctx context.Context) error {
 func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 // RemoveBare deletes the host bare repo, keeping the host config.
-func (p *Project) RemoveBare() error { return os.RemoveAll(p.BareDir()) }
+func (p *Project) RemoveBare() error {
+	if err := os.RemoveAll(p.SyncDir()); err != nil {
+		return err
+	}
+	return os.RemoveAll(p.BareDir())
+}
 
 // RemoveAll deletes the project's whole host state folder.
 func (p *Project) RemoveAll() error { return os.RemoveAll(p.dir) }
 
-// initialFiles are the first commit's files: the template's, rendered.
-func (p *Project) initialFiles() (map[string]string, error) {
+// InitialFiles are the first commit's files: the template's, rendered.
+func (p *Project) InitialFiles() (map[string]string, error) {
 	key := p.Template
 	if key == "" {
 		key = templates.Blank
@@ -431,7 +496,7 @@ func (p *Project) initialFiles() (map[string]string, error) {
 // initialCommit builds a commit with git plumbing in the host bare repo,
 // authored by the user's git identity (camp's own if there is none).
 func (p *Project) initialCommit(ctx context.Context, g hostgit.Repo) error {
-	files, err := p.initialFiles()
+	files, err := p.InitialFiles()
 	if err != nil {
 		return err
 	}

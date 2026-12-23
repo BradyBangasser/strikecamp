@@ -202,6 +202,10 @@ func (s *session) teardown(ctx context.Context, keepConfig bool) error {
 		if err != nil {
 			return err
 		}
+		if kind == podman.Image {
+			// The unnamed layers of camp run's build cache: dropLayers.
+			names = slices.DeleteFunc(names, func(n string) bool { return !strings.Contains(n, "/") })
+		}
 		// A tools image is built on the package layer, which is built on
 		// the project's dev image: delete from the top down.
 		slices.SortStableFunc(names, func(a, b string) int {
@@ -219,7 +223,30 @@ func (s *session) teardown(ctx context.Context, keepConfig bool) error {
 	if keepConfig {
 		return s.p.RemoveBare()
 	}
+	s.dropLayers(ctx)
+	if err := podman.RemoveDir(ctx, s.p.CacheDir()); err != nil {
+		return err
+	}
 	return s.p.RemoveAll()
+}
+
+// dropLayers deletes the project's unnamed image layers, from the top down.
+func (s *session) dropLayers(ctx context.Context) {
+	for range 50 {
+		names, err := podman.ListOwned(ctx, podman.Image, s.p.Name)
+		if err != nil {
+			return
+		}
+		removed := false
+		for _, n := range names {
+			if !strings.Contains(n, "/") && podman.Remove(ctx, podman.Image, n, s.p.Name) == nil {
+				removed = true
+			}
+		}
+		if !removed {
+			return
+		}
+	}
 }
 
 // stopAll stops this project's containers (keeping all data) so a kept

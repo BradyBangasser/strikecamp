@@ -15,6 +15,9 @@ import (
 )
 
 func fakeMachine(t *testing.T) (cfg, home string) {
+	oldPrebuild := prebuild
+	prebuild = func(context.Context, flow.UI) error { return nil } // never a real build
+	t.Cleanup(func() { prebuild = oldPrebuild })
 	t.Helper()
 	cfg, home = t.TempDir(), t.TempDir()
 	t.Setenv("STRIKECAMP_CONFIG_HOME", cfg)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"strikecamp/internal/sandbox/inner"
 	"strikecamp/internal/sandbox/proxy"
 	"strikecamp/internal/sandbox/relay"
 	"strikecamp/internal/sandbox/staging"
@@ -50,6 +51,32 @@ func netRelayServeCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE:   func(cmd *cobra.Command, args []string) error { stopOnSignal(); return relay.ServeRoutes() },
+	}
+}
+
+// innerSyncCmd and innerAgentCmd run inside a dev container only: they
+// hand its working files, and the requests of its camp command, to the host.
+func innerSyncCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "_sync",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			stopOnSignal()
+			return inner.Sync(".", os.Stdin, os.Stdout)
+		},
+	}
+}
+
+func innerAgentCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "_agent",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			stopOnSignal()
+			return inner.Agent(inner.SockPath, os.Stdin, os.Stdout)
+		},
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 )
 
 func openCmd() *cobra.Command {
-	var noShell, noCode bool
+	var noShell, noCode, repoEnv bool
 	var name, osKey string
 	c := &cobra.Command{
 		Use:   "open <name | git-url>",
@@ -23,13 +23,16 @@ existing project that already pushes to that URL.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := args[0]
 			if validate.IsRemoteURL(target) {
-				n, err := projectForURL(cmd, target, name, osKey)
+				n, err := projectForURL(cmd, target, name, osKey, repoEnv)
 				if err != nil {
 					return err
 				}
 				target = n
-			} else if name != "" || osKey != "" {
-				return fmt.Errorf("--name and --os only apply when opening a git URL")
+			} else if name != "" || osKey != "" || repoEnv {
+				return fmt.Errorf("--name, --os and --repo-env only apply when opening a git URL")
+			}
+			if p, err := project.Load(target); err == nil && p.Sandbox {
+				return openSandbox(cmd.Context(), flow.SandboxOptions{Name: target})
 			}
 			return flow.Open(cmd.Context(), target, flow.OpenOptions{UI: term, Shell: !noShell, Code: !noCode})
 		},
@@ -38,11 +41,12 @@ existing project that already pushes to that URL.`,
 	c.Flags().BoolVar(&noShell, "no-shell", false, "start everything but don't attach a shell (no exit flow); config changes are still shown for approval")
 	c.Flags().StringVar(&name, "name", "", "project name when opening a git URL (default: from the URL)")
 	c.Flags().StringVar(&osKey, "os", "", "when creating from a git URL: "+osFlagHelp())
+	c.Flags().BoolVar(&repoEnv, "repo-env", false, "when creating from a git URL: use the repo's devcontainer.json for the dev container, not your own environment")
 	return c
 }
 
 // projectForURL returns the project for url, creating it if needed.
-func projectForURL(cmd *cobra.Command, url, name, osKey string) (string, error) {
+func projectForURL(cmd *cobra.Command, url, name, osKey string, repoEnv bool) (string, error) {
 	if name == "" {
 		if name = validate.NameFromRemote(url); name == "" {
 			return "", fmt.Errorf("can't make a project name from %s; pass --name", url)
@@ -61,7 +65,7 @@ func projectForURL(cmd *cobra.Command, url, name, osKey string) (string, error) 
 	if err := firstRun(cmd.Context()); err != nil {
 		return "", err
 	}
-	p, err := create(cmd.Context(), project.NewOptions{Name: name, Remote: url, OS: osKey}, ghOptions{})
+	p, err := create(cmd.Context(), project.NewOptions{Name: name, Remote: url, OS: osKey, RepoEnv: repoEnv}, ghOptions{})
 	if err != nil {
 		return "", err
 	}

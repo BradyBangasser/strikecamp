@@ -15,7 +15,8 @@ Compose config (`docs/devcontainer.md`), full isolation: throwaway browser
 profile via `camp browse` and the shell output filter (`docs/isolation.md`),
 project creation: templates, gh remotes, allowlist presets, your identity
 and user in the container, `camp setup` profiles and `camp clean`
-(`docs/projects.md`).
+(`docs/projects.md`, also sandboxes and updates), and the dev/run split: your own cached dev image,
+and `camp run` for the project's working files (`docs/run.md`).
 No app secrets in containers.
 
 ## Security rules (never weaken these to make something work: stop and ask)
@@ -37,11 +38,18 @@ No app secrets in containers.
    EDITOR, VISUAL, COLORTERM, TERM). The dev shell runs as your name and
    UID (keep-id) with sudo, so it alone drops no-new-privileges; its root
    is a subordinate ID on the host. Never host folders or host programs.
+   The dev container's `camp` command reaches the host only over the stdio
+   of a `podman exec` the host starts: four verbs (run, stop, logs,
+   status), its own project only, nothing it can approve.
 3. Never run host git inside the project volume. The host keeps a bare repo;
    commits come in from the project's staging server (over 127.0.0.1) with
-   fsck, in a scrubbed git environment with hooks off.
+   fsck, in a scrubbed git environment with hooks off. `camp run` copies
+   working files out without git: regular files only, checked paths (never
+   `.git`), sizes and hashes, into the project's `run/` folder, where
+   nothing is ever run.
 4. The push destination is fixed on the host when the project is created
-   (`camp new`, or `camp open <git-url>`); every project has one. `--create`
+   (`camp new`, or `camp open <git-url>`); every project has one (a `camp
+   sandbox` has no repo, staging or token, so nothing can be pushed). `--create`
    makes it with `gh` on the host; gh's token never reaches a container. Push only the
    exact approved commit hash, with a lease on the reviewed remote commit.
    Highlight CI workflow changes. Strip terminal control codes from displayed
@@ -56,7 +64,10 @@ No app secrets in containers.
    project's language tools (`camp tools`) build the same way, through a
    proxy that allows only the package mirrors. The VS
    Code sidecar has its own proxy: the project's allowlist plus VS Code's
-   update and marketplace hosts.
+   update and marketplace hosts. `camp run` has two more: its builds get the
+   project's and the run allowlist, its app only the project's run allowlist (`camp
+   allow --run`, empty at first), each on networks of their own, so neither
+   reaches the dev container or staging.
 6. Publish ports on 127.0.0.1 only (the VS Code sidecar's also needs a
    random token kept on the host). `camp browse` uses a throwaway profile
    whose only direct route is the project's own ports; everything else goes
@@ -73,7 +84,13 @@ No app secrets in containers.
    changes, show the diff and ask before applying it (camp's own first
    commit, e.g. a template, made on the host, isn't asked about). Never run
    `initializeCommand` or read the host env for `${localEnv}`/compose vars.
-8. Pin images by digest. Share no volumes or writable caches between projects.
+   Exception: `camp run`'s config (Containerfile, compose) comes from the
+   copied working files, with its own approved copy; new or changed, it
+   needs a yes at a host terminal, never from inside the container.
+8. Pin images by digest, `COPY --from` and `RUN --mount from=` too. Share no
+   volumes or writable caches between projects. `camp run`'s builds keep a
+   layer cache (camp's project label after each `FROM` keeps projects' layers
+   apart) and cache mounts (in the project's `build-cache/`) until `done`.
    Only shared build: the personal package layer, a read-only image camp
    builds from its own recipe (never repo content) on a pinned base, owned
    by `_personal` (no project's `done` deletes it). A project's built dev
@@ -100,16 +117,20 @@ internal/host/       runs on the host: run (processes), hostgit, podman
                      browser (throwaway profile), sshmux (one SSH
                      auth per camp process, for security keys),
                      dotfiles (personal configs to copy in, filtered
-                     .gitconfig), gh (creates remotes), templates
+                     .gitconfig), gh (creates remotes), update (camp's
+                     own releases, checked by SHA-256), templates
                      (starter projects), project also has presets.go
                      (allowlist presets) and hostuser.go
 internal/sandbox/    runs in containers, plus parsers for their output:
                      staging (git server), proxy (egress allowlist),
+                     inner (the `camp` command in the dev container),
                      relay (Docker port relays, Apptainer socket relays),
                      checks (done's script + parser), wip
 internal/config/     devcontainer.json + compose -> Plan (pure; parses
                      untrusted repo files, no host access)
-internal/flow/       the commands: open, push, close, done, clean; personal
+internal/flow/       the commands: open, push, close, done, clean, run
+                     (run.go; sync.go copies files out, agent.go serves
+                     the container's requests); personal
                      package layer (personal.go); setup bundles and
                      checks (setup.go); host package import (hostpkgs.go)
 internal/validate/   names, branches, image pins, hashes
@@ -146,7 +167,16 @@ offers them when it sees Cargo.toml, go.mod… ; catalog in
 `internal/host/project/kits.go`),
 `camp new <git-url>` and `camp open <git-url>` (create from the URL, named
 after the repo or `--name`), `camp open|push|close|done <name>`,
-`camp allow`, `camp netlog`, `camp browse`, `camp code <name>` (VS Code in
+`camp run <name> [--live] [-- cmd]` (build and run the working files in their
+own container; just `camp run` in the dev container), `camp stop <name>`,
+`camp sandbox [name] [--tools go,ripgrep] [--rm]`, `camp sandbox list|rm` (a
+container with no repo to play in; saved or deleted at the end;
+`internal/flow/sandbox.go`),
+`camp update [--check] [--auto on|off]` (latest GitHub release; release builds
+also do it daily in the background),
+`camp env <name> [mine|repo]` (whose dev container: yours, the default for
+new projects, or the repo's devcontainer.json; `--repo-env` at creation),
+`camp allow [--run]`, `camp netlog [--run]`, `camp browse`, `camp code <name>` (VS Code in
 the browser, from a sidecar container; `internal/flow/vscode.go`), `camp engine [podman|docker|apptainer]` (show, check or switch the engine; rootless only; Apptainer changes rules 2, 5, 6 and 8 as `docs/engines.md` says), `camp os <name> [os]` (show or
 switch a project's base image; a repo devcontainer.json naming one wins). `--os` picks the base image
 (Toolbx Fedora/Ubuntu/Debian/Arch or Dev Containers Ubuntu/Debian; catalog
@@ -160,7 +190,8 @@ Templates: blank, rust, go, node, python (`internal/host/templates`).
 ## Build and test
 
 ```
-./install.sh            # build and install to ~/.local/bin (--prefix DIR)
+./install.sh --source   # build and install to ~/.local/bin (--prefix DIR);
+                        # without --source: the latest GitHub release
 make build              # static binary at bin/camp (CGO_ENABLED=0; required)
 make build-macos        # bin/camp-darwin-arm64, with a Linux arm64 build inside
 make test               # unit tests, no Podman

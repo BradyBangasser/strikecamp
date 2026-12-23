@@ -127,6 +127,9 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// mineEnv makes newConfigFixture's projects use your own environment.
+var mineEnv bool
+
 type fixture struct {
 	t      *testing.T
 	ctx    context.Context
@@ -152,6 +155,7 @@ func newConfigFixture(t *testing.T, o project.NewOptions, files map[string]strin
 		f.commitRemote(files)
 	}
 	o.Name, o.Remote = f.name, f.remote
+	o.RepoEnv = !mineEnv // most tests are about the repo's config; run_test.go covers your own
 	if o.Image == "" && o.OS == "" {
 		o.Image = project.DefaultImage // small and fast; TestOSChoices covers the others
 	}

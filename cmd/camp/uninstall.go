@@ -14,6 +14,7 @@ import (
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
+	"strikecamp/internal/host/update"
 )
 
 func uninstallCmd() *cobra.Command {
@@ -131,7 +132,7 @@ func removeBinary() (string, string) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return "", ""
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(exe)), "go.mod")); err == nil {
+	if update.InCheckout(exe) {
 		return "", "kept " + tildePath(exe) + " (a build in a source checkout)"
 	}
 	if err := os.Remove(exe); err != nil {

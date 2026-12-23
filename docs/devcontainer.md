@@ -5,6 +5,10 @@ Compose files it names, as the project config. Most repos with a dev
 container config work unchanged. The parts that would reach the host are
 refused or ignored, and the approval screen lists them.
 
+New projects don't use it for the dev container unless you say so: `camp env
+<name> repo`, or `--repo-env` when creating. By default the dev container is
+your own (`docs/run.md`).
+
 ## Where config is read from
 
 - The config is read on the host from the host bare repo, at the remote's
@@ -38,6 +42,13 @@ the approved plan. Builds use a copy of the Dockerfile with each `FROM`
 rewritten to its pinned digest, and pins change only when you approve a new
 plan. Local `localhost/` images are refused, because they may belong to
 another project.
+
+`COPY --from=<image>` and `RUN --mount=…,from=<image>` are pinned the same
+way. Forms the builder might read differently from camp are refused: an
+`escape` directive, quoted, escaped or variable flags and image names, image
+names split across lines, a `FROM` in a here-document. So are base images
+whose history has `ONBUILD` instructions that copy from other images. `RUN
+--mount=type=cache` folders are kept per project.
 
 ## What's supported
 

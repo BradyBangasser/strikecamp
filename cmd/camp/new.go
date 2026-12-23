@@ -86,6 +86,7 @@ Flags fill in or skip prompts; with --remote or --create nothing is asked.`,
 	c.Flags().BoolVar(&g.create, "create", false, "create the remote on GitHub with gh (private unless --public)")
 	c.Flags().BoolVar(&g.public, "public", false, "with --create: make the GitHub repo public")
 	c.Flags().StringVar(&g.owner, "owner", "", "with --create: the GitHub user or org (default: you)")
+	c.Flags().BoolVar(&o.RepoEnv, "repo-env", false, "use the repo's devcontainer.json for the dev container, not your own environment")
 	c.Flags().IntSliceVar(&o.Ports, "port", nil, "container port to publish on 127.0.0.1 (repeatable)")
 	return c
 }

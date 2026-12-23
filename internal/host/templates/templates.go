@@ -21,6 +21,7 @@ type Template struct {
 	Packages map[string][]string // package manager (dnf, apt, pacman) -> packages
 	Ports    []int
 	Files    map[string]string // path -> text/template source
+	Run      string            // the root Containerfile after the toolchain (camp run)
 }
 
 // Vars fill in a template.
@@ -36,27 +37,46 @@ const Blank = "blank"
 // List is the menu, Blank first.
 var List = []Template{
 	{Key: Blank, Label: "Blank: a dev container and nothing else"},
-	{Key: "rust", Label: "Rust: cargo, rustfmt, clippy", Presets: []string{"rust"},
+	{Key: "rust", Run: `COPY . .
+RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/app/target \
+    cargo build && find target/debug -maxdepth 1 -type f -perm -u+x -exec cp {} /usr/local/bin/app \;
+CMD ["app"]
+`, Label: "Rust: cargo, rustfmt, clippy", Presets: []string{"rust"},
 		Packages: map[string][]string{"dnf": {"rust", "cargo", "rustfmt", "clippy", "gcc"}, "apt": {"rustc", "cargo", "gcc", "libc6-dev"}, "pacman": {"rust", "gcc"}},
 		Files: map[string]string{
 			"Cargo.toml":  "[package]\nname = \"{{.Name}}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n",
 			"src/main.rs": "fn main() {\n    println!(\"Hello from {{.Name}}!\");\n}\n",
 			".gitignore":  "/target\n",
 		}},
-	{Key: "go", Label: "Go", Presets: []string{"go"},
+	{Key: "go", Run: `COPY go.mod go.sum* ./
+RUN --mount=type=cache,target=/root/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /usr/local/bin/app .
+CMD ["app"]
+`, Label: "Go", Presets: []string{"go"},
 		Packages: map[string][]string{"dnf": {"golang"}, "apt": {"golang-go"}, "pacman": {"go"}},
 		Files: map[string]string{
 			"go.mod":  "module {{.Name}}\n",
 			"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello from {{.Name}}!\")\n}\n",
 		}},
-	{Key: "node", Label: "Node.js: npm, a web server on port 3000", Presets: []string{"node"}, Ports: []int{3000},
+	{Key: "node", Run: `COPY package.json package-lock.json* ./
+RUN --mount=type=cache,target=/root/.npm npm install
+COPY . .
+CMD ["npm", "start"]
+`, Label: "Node.js: npm, a web server on port 3000", Presets: []string{"node"}, Ports: []int{3000},
 		Packages: map[string][]string{"dnf": {"nodejs", "npm"}, "apt": {"nodejs", "npm"}, "pacman": {"nodejs", "npm"}},
 		Files: map[string]string{
 			"package.json": "{\n  \"name\": \"{{.Name}}\",\n  \"version\": \"0.1.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"start\": \"node index.js\"\n  }\n}\n",
 			"index.js":     "const http = require(\"node:http\");\n\nconst port = 3000;\nhttp\n  .createServer((req, res) => res.end(\"Hello from {{.Name}}!\\n\"))\n  .listen(port, \"0.0.0.0\", () => console.log(`listening on ${port}`));\n",
 			".gitignore":   "node_modules/\n",
 		}},
-	{Key: "python", Label: "Python: pip and venv, a web server on port 8000", Presets: []string{"python"}, Ports: []int{8000},
+	{Key: "python", Run: `ENV PYTHONUNBUFFERED=1
+COPY requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip python3 -m venv /venv && /venv/bin/pip install -r requirements.txt
+COPY . .
+CMD ["/venv/bin/python", "main.py"]
+`, Label: "Python: pip and venv, a web server on port 8000", Presets: []string{"python"}, Ports: []int{8000},
 		Packages: map[string][]string{"dnf": {"python3", "python3-pip"}, "apt": {"python3", "python3-pip", "python3-venv"}, "pacman": {"python", "python-pip"}},
 		Files: map[string]string{
 			"main.py":          "from http.server import BaseHTTPRequestHandler, HTTPServer\n\n\nclass Hello(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.end_headers()\n        self.wfile.write(b\"Hello from {{.Name}}!\\n\")\n\n\nif __name__ == \"__main__\":\n    print(\"listening on 8000\")\n    HTTPServer((\"0.0.0.0\", 8000), Hello).serve_forever()\n",
@@ -160,6 +180,7 @@ func Render(t Template, v Vars) (map[string]string, error) {
 		dc["build"] = map[string]string{"dockerfile": "Containerfile"}
 		out[".devcontainer/Containerfile"] = containerfile(t, v)
 		out[".devcontainer/install-packages.sh"] = installScript
+		out["Containerfile"] = runContainerfile(t, v)
 	}
 	if v.User != "" {
 		dc["remoteUser"] = v.User
@@ -175,7 +196,24 @@ func Render(t Template, v Vars) (map[string]string, error) {
 	return out, nil
 }
 
-func containerfile(t Template, v Vars) string {
+// runContainerfile is how camp run builds and runs the program: the
+// toolchain, then the dependencies, then the code, so an edit to the code
+// rebuilds only the last part.
+func runContainerfile(t Template, v Vars) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# How camp run builds and runs %s, apart from your dev container.\n", v.Name)
+	b.WriteString("# Steps that change least come first: unchanged ones are reused.\n")
+	fmt.Fprintf(&b, "FROM %s\nUSER root\n", v.Image)
+	b.WriteString("COPY .devcontainer/install-packages.sh /tmp/install-packages.sh\n")
+	fmt.Fprintf(&b, "RUN %s\nWORKDIR /app\n%s", installRun(t), t.Run)
+	for _, p := range t.Ports {
+		fmt.Fprintf(&b, "EXPOSE %d\n", p)
+	}
+	return b.String()
+}
+
+// installRun is the RUN argument that installs t's packages.
+func installRun(t Template) []byte {
 	var args []string
 	pms := make([]string, 0, len(t.Packages))
 	for pm := range t.Packages {
@@ -188,6 +226,11 @@ func containerfile(t Template, v Vars) string {
 		}
 	}
 	run, _ := json.Marshal(append([]string{"sh", "/tmp/install-packages.sh"}, args...))
+	return run
+}
+
+func containerfile(t Template, v Vars) string {
+	run := installRun(t)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# The dev container image for %s. camp open builds it through the\n", v.Name)
 	b.WriteString("# project's proxy and keeps it until camp done; edit it like any Containerfile.\n")

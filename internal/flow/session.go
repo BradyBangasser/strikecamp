@@ -27,7 +27,17 @@ type session struct {
 	fetched    bool   // the remote was fetched by this command already
 }
 
+// load is for commands about a repo, which a sandbox doesn't have.
 func load(name string) (*session, error) {
+	s, err := loadAny(name)
+	if err != nil {
+		return nil, err
+	}
+	return s, s.p.NotSandbox()
+}
+
+// loadAny loads a project or a sandbox.
+func loadAny(name string) (*session, error) {
 	p, err := project.Load(name)
 	if err != nil {
 		return nil, err
