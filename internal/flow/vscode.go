@@ -173,6 +173,9 @@ const vscodeDefaultTheme = "Dark 2026"
 // sidecar's home before it starts; codeScript moves them into place.
 const machineSettingsFile = ".camp-vscode-settings.json"
 
+// codeEnvFile carries the agents' logins (ai.go) into the sidecar.
+const codeEnvFile = ".camp-env"
+
 // codeShim is "code" in the dev shell. VS Code runs in the sidecar and
 // opens on the host, where camp code puts it in the throwaway browser;
 // nothing in a container can open windows on the host.
@@ -194,6 +197,8 @@ exit 1
 // server runs with the token from the environment. Workspace trust is off:
 // the sidecar is the sandbox, so the project's folder opens trusted.
 const codeScript = `set -e
+if [ -f "$HOME/` + codeEnvFile + `" ]; then . "$HOME/` + codeEnvFile + `"; rm -f "$HOME/` + codeEnvFile + `"; fi
+` + claudeFirstRun + `
 D="$HOME/.vscode-server-web"
 # Browser VS Code keeps user settings in the browser (a throwaway profile
 # here); the server's own (Remote) settings are what it reads from disk.
@@ -351,13 +356,16 @@ func (s *session) startCode(ctx context.Context, ui UI, image string, askAgain b
 	if running, _ := podman.Running(ctx, c.SidecarName()); running {
 		return nil
 	}
+	if err := cs.ensureBroker(ctx); err != nil {
+		review.WarnOn(ui, "Claude isn't logged in in VS Code: "+err.Error())
+	}
 	create := func() error {
 		if err := ensure(); err != nil {
 			return err
 		}
-		return s.copyCodeSettings(ctx, c.SidecarName())
+		return s.copyCodeSettings(ctx, cs)
 	}
-	if err := s.copyCodeSettings(ctx, c.SidecarName()); err != nil {
+	if err := s.copyCodeSettings(ctx, cs); err != nil {
 		return err
 	}
 	return startPorts(ctx, s.p, c.SidecarName(), create)
@@ -367,7 +375,8 @@ var errDeclined = errors.New("declined")
 
 // copyCodeSettings copies your VS Code settings (deny list and secret
 // scan as for the dev container) into the created sidecar's home.
-func (s *session) copyCodeSettings(ctx context.Context, name string) error {
+func (s *session) copyCodeSettings(ctx context.Context, cs *session) error {
+	name := cs.p.SidecarName()
 	cfg, err := ConfigDir()
 	if err != nil {
 		return err
@@ -399,6 +408,19 @@ func (s *session) copyCodeSettings(ctx context.Context, name string) error {
 	data := machineSettings(user)
 	tw.WriteHeader(&tar.Header{Name: machineSettingsFile, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg})
 	tw.Write(data)
+	// The agents' logins for VS Code's terminal, or an empty file to
+	// replace an old one. The entrypoint reads and deletes it.
+	ai, err := cs.aiEnv()
+	if err != nil {
+		return err
+	}
+	env := ""
+	for _, kv := range ai { // tokens, URLs and host names: nothing to escape
+		k, v, _ := strings.Cut(kv, "=")
+		env += "export " + k + "='" + v + "'\n"
+	}
+	tw.WriteHeader(&tar.Header{Name: codeEnvFile, Mode: 0o644, Size: int64(len(env)), Typeflag: tar.TypeReg})
+	io.WriteString(tw, env)
 	tw.Close()
 	_, err = podman.RunInput(ctx, &tb, "cp", "-", name+":"+vscodeHome)
 	return err

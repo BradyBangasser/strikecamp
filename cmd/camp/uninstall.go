@@ -28,7 +28,7 @@ work (uncommitted, unpushed, stashed or ignored files, a non-empty data
 volume) unless --force. Then it removes camp's leftovers and package layers,
 its state folder, its tab completion files and the camp binary itself.
 
-Your settings (~/.config/strikecamp: packages, dotfiles list, profile) stay
+Your settings (~/.config/strikecamp: packages, dotfiles list, profile, AI logins) stay
 unless --purge, or you say so when asked. Your remotes are never touched.
 The OS base images camp pulled aren't labeled as camp's (other tools such as
 toolbox use them too), so they're listed with the command to remove them.`,
@@ -55,7 +55,7 @@ toolbox use them too), so they're listed with the command to remove them.`,
 					return errCancelled
 				}
 				if !cmd.Flags().Changed("purge") {
-					if o.Purge, err = term.Confirm("Also delete your camp settings in "+tildePath(cfg)+" (packages, dotfiles list, profile)?", false); err != nil {
+					if o.Purge, err = term.Confirm("Also delete your camp settings in "+tildePath(cfg)+" (packages, dotfiles list, profile, AI logins)?", false); err != nil {
 						return err
 					}
 				}

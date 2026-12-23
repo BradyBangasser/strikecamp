@@ -29,6 +29,7 @@ container stays, stopped, with what you installed) or delete it completely.
   camp sandbox demo                  open demo, or make it
   camp sandbox --tools go,ripgrep    with languages or packages installed
   camp sandbox --code                with VS Code beside the shell
+  camp sandbox --ai claude           logged in (after camp login claude)
   camp sandbox --rm                  delete it at the end without asking
   camp sandbox list | rm <name>
 
@@ -52,6 +53,7 @@ camp allow <name> later, adds more.`,
 		},
 	}
 	c.Flags().StringSliceVar(&o.Tools, "tools", nil, "languages, tools or packages to install (repeatable); without it you pick from a list")
+	aiFlag(c, &o.AI)
 	c.Flags().BoolVar(&code, "code", false, "open VS Code beside the shell (remembered; --code=false stops it)")
 	c.Flags().StringVar(&o.OS, "os", "", osFlagHelp())
 	c.Flags().StringSliceVar(&o.Allow, "allow", nil, "more domains or presets it may reach (repeatable; presets: "+project.PresetKeys()+")")

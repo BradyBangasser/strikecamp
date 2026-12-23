@@ -38,6 +38,7 @@ const (
 	RoleProxy   = "proxy"
 	RoleBuild   = "build"
 	RoleCode    = "code"
+	RoleAI      = "ai"
 	RoleImage   = "image"
 	RoleService = "service"
 	RoleRelay   = "relay"           // Docker port relay (engine.go)

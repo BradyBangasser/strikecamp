@@ -136,6 +136,7 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 		pr.DoneWith("kept from last time", nil)
 	}
 	s.copyConfigs(ctx, ui)
+	s.aiStep(ctx, ui)
 	s.codeStep(ctx, ui, image)
 	// Services start after the clone: they may mount repo directories.
 	if len(svcs) > 0 {
@@ -172,6 +173,9 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 		if _, err := s.pickMore(ui); err != nil && !errors.Is(err, review.ErrCancelled) {
 			s.stopAll(ctx)
 			return err
+		}
+		if err := s.offerLogins(ui, s.p.Packages); err != nil {
+			review.WarnOn(ui, err.Error())
 		}
 		return Open(ctx, name, o)
 	case choice == leaveDiscard:
@@ -282,9 +286,18 @@ func (s *session) shell(ctx context.Context, plain bool) (int, bool, int64) {
 		login = u.Shell
 	}
 	args = append(args, "--env", "CAMP_SHELL="+login)
+	// By name only: a token in the arguments would show in ps.
+	ai, err := s.aiEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "camp: "+err.Error())
+	}
+	for _, kv := range ai {
+		k, _, _ := strings.Cut(kv, "=")
+		args = append(args, "--env", k)
+	}
 	args = append(args, s.execUser()...)
 	// Your login shell if the image has it, else bash, else sh.
-	script := `[ -r ` + summaryPath() + ` ] && cat ` + summaryPath() + ` && echo; for s in "$CAMP_SHELL" bash; do p=$(command -v "$s") && export SHELL="$p" && exec "$p" -l; done; exec sh -l`
+	script := claudeFirstRun + `[ -r ` + summaryPath() + ` ] && cat ` + summaryPath() + ` && echo; for s in "$CAMP_SHELL" bash; do p=$(command -v "$s") && export SHELL="$p" && exec "$p" -l; done; exec sh -l`
 	if plain {
 		script = "command -v bash >/dev/null && exec bash --noprofile --norc || exec sh"
 	}
@@ -297,6 +310,9 @@ func (s *session) shell(ctx context.Context, plain bool) (int, bool, int64) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "camp: "+err.Error())
 		return -1, true, 0
+	}
+	if len(ai) > 0 {
+		cmd.Env = append(cmd.Environ(), ai...)
 	}
 	// Output goes through a filter that drops terminal sequences a
 	// malicious program could abuse (clipboard, links, queries). Window

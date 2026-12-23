@@ -13,6 +13,7 @@ import (
 func openCmd() *cobra.Command {
 	var noShell, noCode, repoEnv bool
 	var name, osKey string
+	var ai []string
 	c := &cobra.Command{
 		Use:   "open <name | git-url>",
 		Short: "Start a project and open a shell (creates it from a git URL)",
@@ -32,11 +33,17 @@ existing project that already pushes to that URL.`,
 				return fmt.Errorf("--name, --os and --repo-env only apply when opening a git URL")
 			}
 			if p, err := project.Load(target); err == nil && p.Sandbox {
-				return openSandbox(cmd.Context(), flow.SandboxOptions{Name: target})
+				return openSandbox(cmd.Context(), flow.SandboxOptions{Name: target, AI: ai})
+			}
+			if ai != nil {
+				if err := flow.SetAI(target, ai); err != nil {
+					return err
+				}
 			}
 			return flow.Open(cmd.Context(), target, flow.OpenOptions{UI: term, Shell: !noShell, Code: !noCode})
 		},
 	}
+	aiFlag(c, &ai)
 	c.Flags().BoolVar(&noCode, "no-code", false, "don't open VS Code's window (it opens with the shell when your VS Code settings are on the dotfiles list)")
 	c.Flags().BoolVar(&noShell, "no-shell", false, "start everything but don't attach a shell (no exit flow); config changes are still shown for approval")
 	c.Flags().StringVar(&name, "name", "", "project name when opening a git URL (default: from the URL)")

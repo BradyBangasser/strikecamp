@@ -24,10 +24,17 @@ No app secrets in containers.
 1. Treat everything in the container and volumes as hostile, including git
    config, hooks and its own status reports.
 2. Never give a container or image build the home folder, SSH agent, host env
-   vars, Podman socket or any host credentials. Only exception: the
+   vars, Podman socket or any host credentials. Only exceptions: the
    auto-generated token scoped to that project's local staging server (the
    project container gets the token; the staging container gets only its
-   SHA-256). Personal configs on the dotfiles list (`~/.config/strikecamp/
+   SHA-256), and logins you make for camp with `camp login`, only where you
+   turn them on (`--ai`). Claude's goes to the project's broker container
+   (model requests to api.anthropic.com only, through the project's proxy;
+   over stdin, kept in its tmpfs) and the dev container gets a random key
+   that works only there. Copilot's (a fine-grained token, meant for Copilot
+   Requests only) goes into the dev shell's and VS Code sidecar's
+   environment. Neither goes into command arguments, images, `camp run`,
+   staging or builds. The agents' own logins and gh's are never used. Personal configs on the dotfiles list (`~/.config/strikecamp/
    dotfiles`) are copied, never mounted, into the dev container's home at
    open; never back. Files that look like secrets, the deny list (keys,
    tokens, logins, `~/.claude.json`, credentials) and links leaving home or
@@ -117,6 +124,7 @@ internal/host/       runs on the host: run (processes), hostgit, podman
                      colors and progress steps),
                      browser (throwaway profile), sshmux (one SSH
                      auth per camp process, for security keys),
+                     logins (camp login's tokens),
                      dotfiles (personal configs to copy in, filtered
                      .gitconfig), gh (creates remotes), update (camp's
                      own releases, checked by SHA-256), templates
@@ -124,6 +132,7 @@ internal/host/       runs on the host: run (processes), hostgit, podman
                      (allowlist presets) and hostuser.go
 internal/sandbox/    runs in containers, plus parsers for their output:
                      staging (git server), proxy (egress allowlist),
+                     broker (holds the Claude login),
                      inner (the `camp` command in the dev container),
                      relay (Docker port relays, Apptainer socket relays),
                      checks (done's script + parser), wip
@@ -155,6 +164,9 @@ test/integration/    Podman tests (build tag `integration`)
 ## Commands
 
 `camp setup` (defaults: checks, OS, profile bundles; runs at install or on first use),
+`camp login [claude|copilot]`, `camp logout <agent>` (logins for AI agents in
+containers; `--ai claude,copilot|none` on `camp open` and `camp sandbox` uses
+them; `internal/flow/ai.go`, `internal/sandbox/broker`),
 `camp clean [--dry-run] [--force]` (every project, as done would; reports space freed),
 `camp uninstall [--force] [--purge]` (clean, then camp's storage, completion
 and binary; settings only with --purge; pulled base images are listed, not
@@ -174,7 +186,7 @@ sees Cargo.toml, go.mod… ; catalogs in `internal/host/project/kits.go` and
 after the repo or `--name`), `camp open|push|close|done <name>`,
 `camp run <name> [--live] [-- cmd]` (build and run the working files in their
 own container; just `camp run` in the dev container), `camp stop <name>`,
-`camp sandbox [name] [--tools go,ripgrep] [--code] [--rm]`, `camp sandbox list|rm` (a
+`camp sandbox [name] [--tools go,ripgrep] [--code] [--ai claude] [--rm]`, `camp sandbox list|rm` (a
 container with no repo to play in; saved or deleted at the end;
 `internal/flow/sandbox.go`),
 `camp update [--check] [--auto on|off]` (latest GitHub release; release builds

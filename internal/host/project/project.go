@@ -68,6 +68,8 @@ type Project struct {
 	Packages []string `json:"packages,omitempty"`
 	// Pending are a sandbox's tools not yet installed in its container.
 	Pending []string `json:"pending,omitempty"`
+	// AI are the agents that use their saved login (camp login) here.
+	AI []string `json:"ai,omitempty"`
 	// Code: VS Code was asked for (camp sandbox --code, camp code), so it
 	// starts with the shell even without your settings on the dotfiles list.
 	Code bool `json:"code,omitempty"`
@@ -120,6 +122,9 @@ func (p *Project) WIPBranch() string     { return "wip/" + p.Name }
 func (p *Project) ProxyName() string     { return p.prefix() + "-proxy" }
 func (p *Project) EgressNetwork() string { return p.prefix() + "-egress" }
 func (p *Project) BuildAnchor() string   { return p.prefix() + "-build" }
+
+// BrokerName is the container that holds the Claude login (flow/ai.go).
+func (p *Project) BrokerName() string { return p.prefix() + "-ai" }
 
 // prefix names a sidecar's own proxy and networks.
 func (p *Project) prefix() string {

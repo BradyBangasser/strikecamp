@@ -34,15 +34,30 @@ const (
 
 // rawMode turns off line buffering and echo until restore.
 func rawMode(fd int) (restore func(), err error) {
+	return setMode(fd, func(raw *syscall.Termios) {
+		raw.Lflag &^= syscall.ICANON | syscall.ECHO | syscall.ISIG | syscall.IEXTEN
+		raw.Iflag &^= syscall.ICRNL | syscall.IXON
+		raw.Cc[syscall.VMIN], raw.Cc[syscall.VTIME] = 1, 0
+	})
+}
+
+// noEcho hides what's typed until restore. Ctrl-C arrives as a character
+// (ending the line), not a signal, so the terminal can't stay without echo.
+func noEcho(fd int) (restore func(), err error) {
+	return setMode(fd, func(m *syscall.Termios) {
+		m.Lflag &^= syscall.ECHO | syscall.ISIG
+		m.Cc[syscall.VEOL] = 3
+	})
+}
+
+func setMode(fd int, change func(*syscall.Termios)) (restore func(), err error) {
 	var old syscall.Termios
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), ioctlGetTermios, uintptr(unsafe.Pointer(&old))); e != 0 {
 		return nil, e
 	}
-	raw := old
-	raw.Lflag &^= syscall.ICANON | syscall.ECHO | syscall.ISIG | syscall.IEXTEN
-	raw.Iflag &^= syscall.ICRNL | syscall.IXON
-	raw.Cc[syscall.VMIN], raw.Cc[syscall.VTIME] = 1, 0
-	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), ioctlSetTermios, uintptr(unsafe.Pointer(&raw))); e != 0 {
+	m := old
+	change(&m)
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), ioctlSetTermios, uintptr(unsafe.Pointer(&m))); e != 0 {
 		return nil, e
 	}
 	return func() {

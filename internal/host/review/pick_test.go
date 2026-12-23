@@ -73,3 +73,26 @@ func TestPickFits(t *testing.T) {
 		}
 	}
 }
+
+func TestSecret(t *testing.T) {
+	m, s := openPTY(t)
+	out := drain(m)
+	term := NewTerminal(s, s)
+	send := func(k string) { go func() { time.Sleep(50 * time.Millisecond); m.Write([]byte(k)) }() }
+	send(" hush-hush \n")
+	if got, err := term.Secret("Token: "); got != "hush-hush" || err != nil {
+		t.Errorf("%q %v", got, err)
+	}
+	send("half\x03")
+	if got, err := term.Secret("Token: "); got != "" || err != ErrCancelled {
+		t.Errorf("Ctrl-C: %q %v", got, err)
+	}
+	send("shown\n")
+	if got, _ := term.Ask(""); got != "shown" {
+		t.Errorf("after: %q", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if o := out.String(); strings.Contains(o, "hush") || !strings.Contains(o, "shown") {
+		t.Errorf("echo: %q", o)
+	}
+}

@@ -204,9 +204,8 @@ The picker runs on the host only: the container's `camp` command can't ask
 for tools. The agents come from their own releases, with version and SHA-256
 pinned in camp (`releases` in `internal/flow/personal.go`), and put the
 domains they need on the allowlist (the `claude` and `copilot` presets;
-Copilot's includes github.com, where code could also be sent). camp gives
-them no login: sign in inside the container if you accept that what runs
-there can read that login.
+Copilot's includes github.com, where code could also be sent). `camp login`
+(below) signs them in.
 
 ### Languages
 
@@ -228,6 +227,32 @@ A no is remembered; `camp tools` sets it up later. Projects made
 from a template start with its language. The repo's own
 `customizations.vscode.extensions` (the Dev Containers standard) are
 installed too; they're part of the config you approve.
+
+## AI logins (`camp login`)
+
+`camp login claude` and `camp login copilot` save a login made just for camp
+in `~/.config/strikecamp/logins/` (readable by you only). It's off until you
+turn it on for a project or sandbox: `--ai claude,copilot` on `camp open` or
+`camp sandbox`, or a yes when you pick the agent there. That's remembered;
+`--ai none` stops it from the next open.
+
+- **Claude Code:** a subscription token from `claude setup-token` (lasts a
+  year), or an API key (billed per use). It never enters your container. A
+  broker container on the project's network (`camp-<name>-ai`) holds it in
+  memory and puts it on requests to api.anthropic.com, only for model
+  requests (`/v1/messages`, `/v1/models`), not your account, usage or files.
+  Your shell gets a random key that works only at that broker. So code in the
+  container can spend your quota while it's open, but can't take the login.
+- **Copilot CLI:** a fine-grained GitHub token with the account permission
+  *Copilot Requests* and nothing else. It goes into the shell's environment,
+  where code in the container **can read and send it**; it can't reach your
+  repos. camp refuses other kinds of GitHub token but can't see a token's
+  permissions, so give it no others.
+
+VS Code's terminal gets both too (with a broker of its own); the Copilot
+extension doesn't, so sign in there by hand if you want it. `camp run`, staging and
+image builds get neither. `camp logout <agent>` deletes the login and stops
+the brokers; revoke the token itself where you made it. Not on Apptainer.
 
 ## Discarding work
 
@@ -251,6 +276,7 @@ camp sandbox                       pick tools for a new one, named box-1, ...
 camp sandbox demo                  open demo, or make it
 camp sandbox --tools go,ripgrep    with languages or packages installed
 camp sandbox --code                with VS Code beside the shell
+camp sandbox --ai claude           logged in (after camp login claude)
 camp sandbox --rm                  delete it at the end without asking
 camp sandbox list | rm <name>
 ```

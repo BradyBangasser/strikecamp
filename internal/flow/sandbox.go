@@ -32,6 +32,8 @@ type SandboxOptions struct {
 	// nil and the picker is shown, camp asks.
 	Code *bool
 
+	AI []string // agents that use their saved login; nil leaves it as it is
+
 	Remove bool // delete it at the end without asking
 	UI     UI
 	Shell  bool
@@ -64,6 +66,16 @@ func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 	}
 	if !created && (o.OS != "" || len(o.Tools)+len(o.Allow)+len(o.Ports) > 0) {
 		return o.Name, fmt.Errorf("%s exists already: --os, --tools, --allow and --port are for new sandboxes (`camp tools %s` adds tools, `camp allow %s <domain>` domains)", o.Name, o.Name, o.Name)
+	}
+	if o.AI != nil {
+		if err := setAI(s.p, o.AI); err != nil {
+			return o.Name, err
+		}
+	}
+	if created {
+		if err := s.newBox(o); err != nil {
+			return o.Name, errors.Join(err, s.teardown(context.WithoutCancel(ctx), false))
+		}
 	}
 	if o.Code != nil && *o.Code != s.p.Code {
 		s.p.Code = *o.Code
@@ -113,6 +125,8 @@ func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 		// picker goes back too.
 		if _, err := s.pickMore(ui); err != nil && !errors.Is(err, review.ErrCancelled) {
 			review.WarnOn(ui, err.Error())
+		} else if err := s.offerLogins(ui, s.p.Packages); err != nil {
+			review.WarnOn(ui, err.Error())
 		} else if err := s.startSandbox(ctx, ui); err != nil {
 			s.stopAll(bg)
 			return o.Name, err
@@ -145,6 +159,19 @@ func pickNew(o *SandboxOptions) error {
 			return err
 		}
 		o.Code = &yes
+	}
+	return nil
+}
+
+// newBox finishes a sandbox's record before its container is made: what
+// --ai added goes into its image, and picked agents may get their login.
+func (s *session) newBox(o SandboxOptions) error {
+	s.p.Pending = nil
+	if err := s.p.Save(); err != nil {
+		return err
+	}
+	if o.AI == nil && o.Shell {
+		return s.offerLogins(o.UI, s.p.Packages)
 	}
 	return nil
 }
@@ -187,6 +214,7 @@ func (s *session) startSandbox(ctx context.Context, ui UI) error {
 	}
 	s.installPending(ctx, ui)
 	s.copyConfigs(ctx, ui)
+	s.aiStep(ctx, ui)
 	if s.p.Code {
 		// The sidecar runs on a fresh image with the same tools: it shares
 		// /work with the sandbox, not what you installed by hand.

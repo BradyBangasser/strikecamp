@@ -197,6 +197,7 @@ func setupSteps(ctx context.Context, w *prompter) error {
 		w.note("previous version kept: %s", bk)
 	}
 	offerCompletion(w)
+	offerLogin(w)
 	offerPrebuild(ctx, w)
 	w.say("")
 	return nil

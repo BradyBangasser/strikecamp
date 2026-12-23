@@ -69,6 +69,30 @@ func (t *Terminal) Ask(prompt string) (string, error) {
 	return t.line()
 }
 
+// Secret asks for a line without showing what's typed.
+func (t *Terminal) Secret(prompt string) (string, error) {
+	defer t.Pause()()
+	fmt.Fprint(t.out, t.emph(prompt))
+	if t.inFd >= 0 {
+		restore, err := noEcho(t.inFd)
+		if err != nil {
+			return "", err
+		}
+		defer func() { restore(); fmt.Fprintln(t.out) }()
+	}
+	var b []byte
+	for {
+		switch c, err := t.in.ReadByte(); {
+		case err != nil, c == 3: // Ctrl-D, Ctrl-C
+			return "", ErrCancelled
+		case c == '\n':
+			return strings.TrimSpace(string(b)), nil
+		default:
+			b = append(b, c)
+		}
+	}
+}
+
 // Strong marks text for bold in anything Rich renders.
 func Strong(s string) string { return "**" + s + "**" }
 

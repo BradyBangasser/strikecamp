@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"strikecamp/internal/sandbox/broker"
 	"strikecamp/internal/sandbox/inner"
 	"strikecamp/internal/sandbox/proxy"
 	"strikecamp/internal/sandbox/relay"
@@ -30,6 +31,25 @@ func proxyServeCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE:   func(cmd *cobra.Command, args []string) error { stopOnSignal(); return proxy.Serve() },
+	}
+}
+
+// aiServeCmd and aiLoginCmd run inside the AI login broker only.
+func aiServeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "_ai-serve",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE:   func(cmd *cobra.Command, args []string) error { stopOnSignal(); return broker.Serve() },
+	}
+}
+
+func aiLoginCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "_ai-login",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE:   func(cmd *cobra.Command, args []string) error { return broker.Receive(os.Stdin) },
 	}
 }
 
