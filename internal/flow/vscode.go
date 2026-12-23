@@ -30,7 +30,7 @@ import (
 )
 
 // VS Code in the browser. If your VS Code settings are on the dotfiles
-// list, the personal layer gets Microsoft's VS Code CLI and the matching
+// list, or you asked for it (camp code, camp sandbox --code), the personal layer gets Microsoft's VS Code CLI and the matching
 // web server (version and SHA-256 pinned here), and camp open starts a
 // sidecar container from the project's dev image that runs
 // `code serve-web` on the project's volume. camp code opens it in the
@@ -76,9 +76,46 @@ var vscodeHosts = []string{
 	"*.vscode-cdn.net", "vscode-unpkg.net", "*.vscode-unpkg.net",
 }
 
+// codeAvailable: this engine and machine can run it, and it isn't off.
+func codeAvailable() bool {
+	return os.Getenv("STRIKECAMP_VSCODE") != "off" && podman.Supported("vscode") && vscodeServer[runtime.GOARCH].URL != ""
+}
+
+// wantsCode: this project's image gets VS Code.
+func (s *session) wantsCode() bool { return s.p.Code && codeAvailable() || vscodeWanted() }
+
+// codeImage is the image the sidecar runs: the dev container's if that has
+// VS Code. Else (a sandbox, whose container is never replaced, or a project
+// opened before you asked for VS Code) one made the same way, now with it.
+func (s *session) codeImage(ctx context.Context, ui UI) (string, error) {
+	if !codeAvailable() {
+		return "", errors.New("VS Code isn't available here (STRIKECAMP_VSCODE=off, or this engine or machine can't run it)")
+	}
+	if !s.p.Sandbox {
+		image, err := podman.Run(ctx, "container", "inspect", "--format", "{{.ImageName}}", s.p.ShellName())
+		if err != nil {
+			return "", err
+		}
+		if image = strings.TrimSpace(image); hasVSCode(ctx, image) {
+			return image, nil
+		}
+	}
+	if !s.p.Code {
+		s.p.Code = true
+		if err := s.p.Save(); err != nil {
+			return "", err
+		}
+	}
+	image, err := s.imageFor(ctx, &s.approved().Plan.Dev)
+	if err != nil {
+		return "", err
+	}
+	return s.addKits(ctx, ui, s.addPersonal(ctx, ui, image)), nil
+}
+
 // vscodeWanted: VS Code settings are on your dotfiles list and exist.
 func vscodeWanted() bool {
-	if os.Getenv("STRIKECAMP_VSCODE") == "off" || !podman.Supported("vscode") {
+	if !codeAvailable() {
 		return false
 	}
 	cfg, err := ConfigDir()
@@ -285,7 +322,7 @@ func waitHTTP(ctx context.Context, url string, d time.Duration) error {
 // startCode starts (or keeps) the VS Code sidecar on image.
 func (s *session) startCode(ctx context.Context, ui UI, image string, askAgain bool) error {
 	if !hasVSCode(ctx, image) {
-		return errors.New("the dev image has no VS Code (it comes with your packages; is the vscode bundle on in camp setup?)")
+		return errors.New("VS Code couldn't be added to the image (see the messages above, or try `camp code` again)")
 	}
 	if !vscodeAccepted(ui, askAgain) {
 		return errDeclined
@@ -401,7 +438,7 @@ func machineSettings(user []byte) []byte {
 
 // codeStep is camp open's step for the sidecar. It never blocks opening.
 func (s *session) codeStep(ctx context.Context, ui UI, image string) {
-	if !vscodeWanted() {
+	if !s.wantsCode() {
 		return
 	}
 	pr := step(ui, "Starting VS Code")
@@ -416,7 +453,7 @@ func (s *session) codeStep(ctx context.Context, ui UI, image string) {
 	case err == nil:
 		pr.DoneWith("ready", nil)
 	case errors.Is(err, errDeclined):
-		pr.DoneWith("license not accepted; camp code asks again", nil)
+		pr.DoneWith("license not accepted; `camp code` asks again", nil)
 	default:
 		pr.Done(err)
 		review.WarnOn(ui, "VS Code didn't start: "+err.Error())
@@ -435,21 +472,21 @@ type CodeOptions struct {
 // Code opens the project's browser VS Code in the throwaway profile,
 // starting the sidecar first if it isn't running. It returns the URL.
 func Code(ctx context.Context, name string, o CodeOptions) (string, error) {
-	s, err := load(name)
+	s, err := loadAny(name)
 	if err != nil {
 		return "", err
 	}
 	if running, err := podman.Running(ctx, s.p.ShellName()); err != nil || !running {
-		return "", fmt.Errorf("project %s isn't open; run camp open %s first", name, name)
+		return "", fmt.Errorf("%s isn't open; run `camp open %s` first", name, name)
 	}
 	if err := podman.CheckOwned(ctx, podman.Container, s.p.ShellName(), s.p.Name); err != nil {
 		return "", err
 	}
-	image, err := podman.Run(ctx, "container", "inspect", "--format", "{{.ImageName}}", s.p.ShellName())
+	image, err := s.codeImage(ctx, o.UI)
 	if err != nil {
 		return "", err
 	}
-	if err := s.startCode(ctx, o.UI, strings.TrimSpace(image), true); err != nil {
+	if err := s.startCode(ctx, o.UI, image, true); err != nil {
 		if errors.Is(err, errDeclined) {
 			return "", errors.New("VS Code needs Microsoft's VS Code Server license; not accepted")
 		}
@@ -506,7 +543,7 @@ func (s *session) openCodeWindow(ctx context.Context, ui UI, o OpenOptions) func
 	return func() {
 		cancel()
 		if err := <-done; err != nil && wctx.Err() == nil {
-			review.WarnOn(ui, "VS Code's window didn't open: "+err.Error()+" (camp code "+s.p.Name+" tries again)")
+			review.WarnOn(ui, "VS Code's window didn't open: "+err.Error()+" (`camp code "+s.p.Name+"` tries again)")
 		}
 	}
 }
@@ -536,7 +573,7 @@ func (s *session) codeAnswers(ctx context.Context) error {
 			if why == "" {
 				why = "no log"
 			}
-			return fmt.Errorf("VS Code's server isn't answering (%s); see podman logs %s", clipTo(why, 160), c.SidecarName())
+			return fmt.Errorf("VS Code's server isn't answering (%s); see `podman logs %s`", clipTo(why, 160), c.SidecarName())
 		}
 	}
 }

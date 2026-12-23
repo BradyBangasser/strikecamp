@@ -92,7 +92,7 @@ func (s *session) approve(ctx context.Context, ui UI) error {
 	}
 	if !trivial {
 		if ui == nil {
-			return fmt.Errorf("the dev container config of %s changed; run camp open %s in a terminal to review it", s.p.Name, s.p.Name)
+			return fmt.Errorf("the dev container config of %s changed; run `camp open %s` in a terminal to review it", s.p.Name, s.p.Name)
 		}
 		ok, err := s.review(ui, fmt.Sprintf("Dev container config for %s (commit %s)", s.p.Name, rev[:12]), "Apply this dev container config?", old, plan)
 		if err != nil {

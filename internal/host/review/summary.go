@@ -31,7 +31,7 @@ func (t *Terminal) Ready(title, ref string, s *hostgit.Summary, lines []string) 
 		}
 	}
 	for _, l := range lines {
-		b.WriteString("    " + bar + " " + clip(sanitize.String(l), w) + "\n")
+		b.WriteString("    " + bar + " " + t.st.richClip(sanitize.String(l), Plain, w) + "\n")
 	}
 	b.WriteString("\n")
 	t.write(b.String())
@@ -57,7 +57,7 @@ func RenderSummary(st Style, width int, title, ref string, s *hostgit.Summary, l
 		}
 	}
 	for _, l := range lines {
-		b.WriteString("  " + bar + " " + st.Dim(clip(sanitize.String(l), width-4)) + "\n")
+		b.WriteString("  " + bar + " " + st.richClip(sanitize.String(l), DimCode, width-4) + "\n")
 	}
 	return b.String()
 }

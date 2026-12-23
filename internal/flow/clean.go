@@ -58,7 +58,7 @@ func Clean(ctx context.Context, o CleanOptions) (*CleanResult, error) {
 		pr := step(o.UI, "Checking for unsaved work")
 		var problems checks.Problems
 		if s.p.Sandbox {
-			problems = checks.Problems{{Msg: "it's a saved sandbox (camp sandbox rm " + name + " deletes it)"}}
+			problems = checks.Problems{{Msg: "it's a saved sandbox (`camp sandbox rm " + name + "` deletes it)"}}
 		} else {
 			problems, err = s.checkAll(ctx, DoneOptions{})
 		}

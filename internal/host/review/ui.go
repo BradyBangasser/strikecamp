@@ -69,30 +69,11 @@ func (t *Terminal) Ask(prompt string) (string, error) {
 	return t.line()
 }
 
-// Strong marks text for bold in Ask, Info, Warn and Banner lines. The
-// markers survive sanitizing, so camp's own emphasis works in lines that
-// also carry repo text, and that text can't inject styles.
+// Strong marks text for bold in anything Rich renders.
 func Strong(s string) string { return "**" + s + "**" }
 
-// emph turns **x** into bold x (or plain x without color).
-func (t *Terminal) emph(s string) string {
-	parts := strings.Split(s, "**")
-	if len(parts) < 3 {
-		return s
-	}
-	var b strings.Builder
-	for i, p := range parts {
-		if i%2 == 1 && i < len(parts)-1 {
-			b.WriteString(t.st.Bold(p))
-		} else {
-			if i%2 == 1 {
-				b.WriteString("**") // unpaired marker: leave it
-			}
-			b.WriteString(p)
-		}
-	}
-	return b.String()
-}
+// emph renders camp's markers (rich.go) in otherwise plain text.
+func (t *Terminal) emph(s string) string { return t.st.Rich(s, Plain) }
 
 // Out is where the terminal writes.
 func (t *Terminal) Out() io.Writer { return t.out }
@@ -159,7 +140,7 @@ func (t *Terminal) Confirm(q string, def bool) (bool, error) {
 	if def {
 		hint = "[Y/n]"
 	}
-	fmt.Fprintf(t.out, "%s %s %s ", t.st.Cyan("?"), t.st.Bold(sanitize.String(strings.TrimSpace(q))), t.st.Dim(hint))
+	fmt.Fprintf(t.out, "%s %s %s ", t.st.Cyan("?"), t.st.Rich(sanitize.String(strings.TrimSpace(q)), codeBold), t.st.Dim(hint))
 	l, err := t.line()
 	if err != nil {
 		return false, err
@@ -174,15 +155,15 @@ func (t *Terminal) Confirm(q string, def bool) (bool, error) {
 }
 
 // Say prints a sanitized message.
-func (t *Terminal) Say(msg string) { t.write(sanitize.String(msg) + "\n") }
+func (t *Terminal) Say(msg string) { t.write(t.emph(sanitize.String(msg)) + "\n") }
 
 // Warn prints a sanitized warning.
 func (t *Terminal) Warn(msg string) {
-	t.write(t.st.Yellow("  ! ") + t.st.Yellow(t.emph(sanitize.String(msg))) + "\n")
+	t.write(t.st.Yellow("  ! ") + t.st.Rich(sanitize.String(msg), YellowOn) + "\n")
 }
 
 // Info prints a sanitized note in the step list.
-func (t *Terminal) Info(msg string) { t.write(t.st.Dim("  · "+t.emph(sanitize.String(msg))) + "\n") }
+func (t *Terminal) Info(msg string) { t.write(t.st.Rich("  · "+sanitize.String(msg), DimCode) + "\n") }
 
 // Header prints a section title, like "⛺ Opening zkrp".
 func (t *Terminal) Header(icon, title string) {

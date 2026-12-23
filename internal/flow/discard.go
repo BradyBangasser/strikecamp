@@ -47,7 +47,7 @@ func Discard(ctx context.Context, name string, o DiscardOptions) error {
 		}
 	}
 	if !o.Yes {
-		info(ui, "the remote ("+s.p.Remote+") isn't touched; camp open "+name+" starts again from it")
+		info(ui, "the remote ("+s.p.Remote+") isn't touched; `camp open "+name+"` starts again from it")
 		asker, ok := ui.(interface{ Ask(string) (string, error) })
 		if !ok {
 			return fmt.Errorf("not discarded: confirm with --yes")
@@ -68,10 +68,10 @@ func Discard(ctx context.Context, name string, o DiscardOptions) error {
 	if b, ok := ui.(interface{ Banner(string, []string) }); ok {
 		b.Banner(name+" is discarded", []string{
 			"only its host config remains on disk",
-			"camp open " + name + " starts again from the remote",
+			"`camp open " + name + "` starts again from the remote",
 		})
 	} else {
-		ui.Say(fmt.Sprintf("Discarded %s. camp open %s starts again from the remote.", name, name))
+		ui.Say(fmt.Sprintf("Discarded %s. `camp open %s` starts again from the remote.", name, name))
 	}
 	return nil
 }

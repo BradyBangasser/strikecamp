@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"strikecamp/internal/host/podman"
+	"strikecamp/internal/host/review"
 	"strikecamp/internal/sandbox/inner"
 	"strikecamp/internal/sanitize"
 )
@@ -172,7 +173,7 @@ func handle(ctx context.Context, project string, req inner.Request, w io.Writer)
 		err = RunLogs(ctx, project, svc, w)
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Fprintln(w, "camp:", sanitize.String(err.Error()))
+		fmt.Fprintln(w, "camp:", review.Style{}.Rich(sanitize.String(err.Error()), review.Plain))
 		return max(code, 1)
 	}
 	return code

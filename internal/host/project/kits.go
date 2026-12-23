@@ -1,9 +1,6 @@
 package project
 
-import (
-	"fmt"
-	"strings"
-)
+import "strings"
 
 // Kit is a language's setup: its toolchain and language server from the
 // distro's packages (in the project's own image), its VS Code extensions,
@@ -25,6 +22,9 @@ var Kits = []Kit{
 	{"go", "toolchain and gopls",
 		[]string{"dnf:golang", "dnf:golang-x-tools-gopls", "apt:golang-go", "apt:gopls", "pacman:go", "pacman:gopls"},
 		[]string{"golang.go"}},
+	{"zig", "Zig and its language server, zls",
+		[]string{"dnf:xz", "apt:xz-utils", "pacman:xz", "zig", "zls"}, // from their own releases (flow's releases)
+		[]string{"ziglang.vscode-zig"}},
 	{"node", "Node.js and npm",
 		[]string{"dnf:nodejs", "dnf:npm", "apt:nodejs", "apt:npm", "pacman:nodejs", "pacman:npm"},
 		[]string{"dbaeumer.vscode-eslint", "esbenp.prettier-vscode"}},
@@ -59,15 +59,4 @@ func KitKeys() string {
 		keys[i] = k.Key
 	}
 	return strings.Join(keys, ", ")
-}
-
-// SetKits replaces the project's language setups and saves.
-func (p *Project) SetKits(keys []string) error {
-	for _, k := range keys {
-		if _, ok := FindKit(k); !ok {
-			return fmt.Errorf("unknown language %q (languages: %s)", k, KitKeys())
-		}
-	}
-	p.Kits = keys
-	return p.Save()
 }

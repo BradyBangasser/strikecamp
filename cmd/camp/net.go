@@ -30,7 +30,7 @@ func allowCmd() *cobra.Command {
 			}
 			list, whose := p.Allowlist, p.Name
 			if runApp {
-				list, whose = p.RunAllow, p.Name+"'s app (camp run)"
+				list, whose = p.RunAllow, p.Name+"'s app (`camp run`)"
 			}
 			if len(args) == 1 {
 				if len(list) == 0 {

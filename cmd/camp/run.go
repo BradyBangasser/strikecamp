@@ -35,7 +35,7 @@ In the dev container, type just camp run.`,
 		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if n := cmd.ArgsLenAtDash(); len(args) > 1 && n != 1 {
-				return fmt.Errorf("put the command after --, as in camp run %s -- %s", args[0], args[1])
+				return fmt.Errorf("put the command after --, as in `camp run %s -- %s`", args[0], args[1])
 			}
 			o := flow.RunOptions{Out: os.Stdout, Cmd: args[1:], Live: live}
 			if review.IsTerminal(os.Stdin.Fd()) {

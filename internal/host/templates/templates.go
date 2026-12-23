@@ -21,6 +21,7 @@ type Template struct {
 	Packages map[string][]string // package manager (dnf, apt, pacman) -> packages
 	Ports    []int
 	Files    map[string]string // path -> text/template source
+	Setup    string            // shell run after the packages, for what distros lack
 	Run      string            // the root Containerfile after the toolchain (camp run)
 }
 
@@ -60,6 +61,17 @@ CMD ["app"]
 			"go.mod":  "module {{.Name}}\n",
 			"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello from {{.Name}}!\")\n}\n",
 		}},
+	{Key: "zig", Run: `COPY . .
+RUN --mount=type=cache,target=/root/.cache/zig --mount=type=cache,target=/app/.zig-cache \
+    zig build && cp zig-out/bin/* /usr/local/bin/app
+CMD ["app"]
+`, Label: "Zig", Presets: []string{"zig"}, Setup: zigSetup,
+		Packages: map[string][]string{"dnf": {"curl", "xz"}, "apt": {"ca-certificates", "curl", "xz-utils"}, "pacman": {"curl", "xz"}},
+		Files: map[string]string{
+			"build.zig":    zigBuild,
+			"src/main.zig": zigMain,
+			".gitignore":   ".zig-cache/\nzig-out/\n",
+		}},
 	{Key: "node", Run: `COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm npm install
 COPY . .
@@ -84,6 +96,66 @@ CMD ["/venv/bin/python", "main.py"]
 			".gitignore":       ".venv/\n__pycache__/\n",
 		}},
 }
+
+// zigSetup installs Zig from its own release: Ubuntu and Debian don't have
+// it and Fedora's is older. The same version and hashes as camp's own
+// (flow's releases; a test compares them).
+const zigSetup = `
+# Zig, from a mirror on ziglang.org's list, checked against its release's hash.
+v=0.17.1 arch=$(uname -m)
+case $arch in
+  x86_64) sha=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;;
+  aarch64) sha=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;;
+  *) echo "no Zig for $arch" >&2; exit 1 ;;
+esac
+curl -fsSL -o /tmp/zig.tar.xz "https://pkg.hexops.org/zig/zig-$arch-linux-$v.tar.xz"
+echo "$sha  /tmp/zig.tar.xz" | sha256sum -c -
+mkdir -p /usr/local/lib/zig
+tar -xJf /tmp/zig.tar.xz --no-same-owner --strip-components=1 -C /usr/local/lib/zig
+ln -sf ../lib/zig/zig /usr/local/bin/zig
+rm /tmp/zig.tar.xz
+`
+
+const zigBuild = `const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const exe = b.addExecutable(.{
+        .name = "{{.Name}}",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    b.installArtifact(exe);
+
+    const run = b.addRunArtifact(exe);
+    run.step.dependOn(b.getInstallStep());
+    b.step("run", "Build and run the program").dependOn(&run.step);
+
+    const tests = b.addTest(.{ .root_module = exe.root_module });
+    b.step("test", "Run the tests").dependOn(&b.addRunArtifact(tests).step);
+}
+`
+
+const zigMain = `const std = @import("std");
+
+const greeting = "Hello from {{.Name}}!";
+
+pub fn main(init: std.process.Init) !void {
+    var buffer: [1024]u8 = undefined;
+    var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
+    try stdout.interface.print("{s}\n", .{greeting});
+    try stdout.interface.flush();
+}
+
+test "greeting" {
+    try std.testing.expect(std.mem.startsWith(u8, greeting, "Hello"));
+}
+`
 
 // Find looks up a template by key.
 func Find(key string) (Template, error) {
@@ -179,7 +251,7 @@ func Render(t Template, v Vars) (map[string]string, error) {
 	} else {
 		dc["build"] = map[string]string{"dockerfile": "Containerfile"}
 		out[".devcontainer/Containerfile"] = containerfile(t, v)
-		out[".devcontainer/install-packages.sh"] = installScript
+		out[".devcontainer/install-packages.sh"] = installScript + t.Setup
 		out["Containerfile"] = runContainerfile(t, v)
 	}
 	if v.User != "" {

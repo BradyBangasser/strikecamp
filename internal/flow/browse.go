@@ -35,7 +35,7 @@ func Target(ctx context.Context, name string) (*BrowseTarget, error) {
 	}
 	p := s.p
 	if running, err := podman.Running(ctx, p.ProxyName()); err != nil || !running {
-		return nil, fmt.Errorf("project %s isn't running; run camp open %s first", name, name)
+		return nil, fmt.Errorf("project %s isn't running; run `camp open %s` first", name, name)
 	}
 	if err := podman.CheckOwned(ctx, podman.Container, p.ProxyName(), p.Name); err != nil {
 		return nil, err

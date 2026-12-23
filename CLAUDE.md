@@ -61,8 +61,9 @@ No app secrets in containers.
    allows only fixed hosts: package mirrors, plus GitHub when it installs
    starship or your lazy.nvim plugins, plus VS Code's download host when
    it installs VS Code (all release downloads pinned by SHA-256). A
-   project's language tools (`camp tools`) build the same way, through a
-   proxy that allows only the package mirrors. The VS
+   project's tools (`camp tools`) build the same way, through a proxy
+   that allows only the package mirrors, plus an AI agent's release host
+   (GitHub, downloads.claude.ai) when it installs one or the mirrors Zig and zls come from, pinned the same. The VS
    Code sidecar has its own proxy: the project's allowlist plus VS Code's
    update and marketplace hosts. `camp run` has two more: its builds get the
    project's and the run allowlist, its app only the project's run allowlist (`camp
@@ -144,6 +145,8 @@ test/integration/    Podman tests (build tag `integration`)
 
 - Standard library where practical; the CLI uses cobra. Ask before adding other
   dependencies. Call podman and git with argument lists, never a shell string.
+- Write commands in messages as `` `camp open x` `` (backticks inside the
+  string): `review.Rich` shows them in bold and a test finds ones without.
 - Label every Podman resource (`strikecamp.managed=1`, `strikecamp.project=<name>`);
   delete only resources with this project's labels. Never prune or reset.
 - Tests use temp dirs, local bare repos as remotes and fake credentials. Never
@@ -151,7 +154,7 @@ test/integration/    Podman tests (build tag `integration`)
 
 ## Commands
 
-`camp setup` (defaults: checks, OS, profile bundles; runs on first use),
+`camp setup` (defaults: checks, OS, profile bundles; runs at install or on first use),
 `camp clean [--dry-run] [--force]` (every project, as done would; reports space freed),
 `camp uninstall [--force] [--purge]` (clean, then camp's storage, completion
 and binary; settings only with --purge; pulled base images are listed, not
@@ -161,15 +164,17 @@ deleted),
 `camp new <name> --create [--template rust]` (GitHub repo via gh, no prompts),
 `camp discard <name>` (throw away unpushed work and free the disk; asks
 you to type the name; the remote is untouched),
-`camp tools <name> [rust go …]` (a language's toolchain and language server
-in the project's image, its VS Code extensions, its registry; `camp open`
-offers them when it sees Cargo.toml, go.mod… ; catalog in
-`internal/host/project/kits.go`),
+`camp tools <name> [rust claude jq …]` (no names: a searchable list; languages
+with toolchain, language server, VS Code extensions and registry, tools, AI
+agents, any package; into the project's image, or an open sandbox's container;
+also "Add tools" when leaving a shell; `camp open` offers languages when it
+sees Cargo.toml, go.mod… ; catalogs in `internal/host/project/kits.go` and
+`tools.go`, `internal/flow/tools.go`),
 `camp new <git-url>` and `camp open <git-url>` (create from the URL, named
 after the repo or `--name`), `camp open|push|close|done <name>`,
 `camp run <name> [--live] [-- cmd]` (build and run the working files in their
 own container; just `camp run` in the dev container), `camp stop <name>`,
-`camp sandbox [name] [--tools go,ripgrep] [--rm]`, `camp sandbox list|rm` (a
+`camp sandbox [name] [--tools go,ripgrep] [--code] [--rm]`, `camp sandbox list|rm` (a
 container with no repo to play in; saved or deleted at the end;
 `internal/flow/sandbox.go`),
 `camp update [--check] [--auto on|off]` (latest GitHub release; release builds
@@ -185,7 +190,7 @@ in `internal/host/project/os.go`; default: the host's distro);
 `camp packages import` adds what you `dnf install`ed on the host.
 `camp allow <name> rust` takes presets (`internal/host/project/presets.go`);
 `camp open` offers them when it sees Cargo.toml, go.mod, package.json….
-Templates: blank, rust, go, node, python (`internal/host/templates`).
+Templates: blank, rust, go, zig, node, python (`internal/host/templates`).
 
 ## Build and test
 

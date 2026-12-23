@@ -35,6 +35,9 @@ func (s Style) Cyan(t string) string   { return s.wrap("36", t) }
 func (s Style) BoldRed(t string) string {
 	return s.wrap("1;31", t)
 }
+
+// Command styles a command to type, as Rich does for `...`.
+func (s Style) Command(t string) string    { return s.wrap(codeCmd, t) }
 func (s Style) BoldYellow(t string) string { return s.wrap("1;33", t) }
 
 // IsTerminal reports whether fd is a terminal (TCGETS succeeds only on a

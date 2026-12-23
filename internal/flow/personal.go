@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -43,15 +42,22 @@ var mirrorHosts = []string{
 	"geo.mirror.pkgbuild.com",
 }
 
-// releases are tools taken from the project's own release (a static Linux
-// build) instead of distro packages, because the distros don't all have
-// them. Version, URL and SHA-256 are pinned here, per GOARCH; the build
-// checks the hash before installing.
-var releases = map[string]struct {
+// release is a tool taken from its project's own release (a static or
+// self-contained Linux build) instead of distro packages, because the
+// distros don't all have it. Version, URL and SHA-256 are pinned here, per
+// GOARCH; the install checks the hash first. An archive holds the program
+// under its name, or a folder with it and what it needs beside it (zig),
+// which goes to /usr/local/lib; any other URL is the program itself.
+type release struct {
 	Version string
 	URL     map[string]string
 	SHA256  map[string]string
-}{
+	Hosts   []string // what the download reaches
+}
+
+var githubHosts = []string{"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+
+var releases = map[string]release{
 	"starship": {"1.28.1",
 		map[string]string{
 			"amd64": "https://github.com/starship/starship/releases/download/v1.28.1/starship-x86_64-unknown-linux-musl.tar.gz",
@@ -60,27 +66,60 @@ var releases = map[string]struct {
 		map[string]string{
 			"amd64": "e37c84a07c3ed34da273934c2474380ddac1f1c67a6593051e8a938b04e3e168",
 			"arm64": "d75976c3c9dc52da148657e7615ac04f7aa93ae0c87e5c67cd938e252812bdb4",
-		}},
+		}, githubHosts},
+	"claude": {"2.1.352",
+		map[string]string{
+			"amd64": "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude",
+			"arm64": "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-arm64/claude",
+		},
+		map[string]string{
+			"amd64": "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa",
+			"arm64": "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588",
+		}, []string{"downloads.claude.ai"}},
+	"copilot": {"1.0.129",
+		map[string]string{
+			"amd64": "https://github.com/github/copilot-cli/releases/download/v1.0.129/copilot-linux-x64.tar.gz",
+			"arm64": "https://github.com/github/copilot-cli/releases/download/v1.0.129/copilot-linux-arm64.tar.gz",
+		},
+		map[string]string{
+			"amd64": "b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87",
+			"arm64": "cf54443fc1a324fa72eb1a5a94f22f622252b54bf43af7c9d8e892f155ea6701",
+		}, githubHosts},
+	// Distros lack Zig or have an old one, and zls must match its version.
+	// ziglang.org is slow and asks tools to use a mirror from its list.
+	"zig": {"0.17.1",
+		map[string]string{
+			"amd64": "https://pkg.hexops.org/zig/zig-x86_64-linux-0.17.1.tar.xz",
+			"arm64": "https://pkg.hexops.org/zig/zig-aarch64-linux-0.17.1.tar.xz",
+		},
+		map[string]string{
+			"amd64": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+			"arm64": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+		}, []string{"pkg.hexops.org"}},
+	"zls": {"0.17.1",
+		map[string]string{
+			"amd64": "https://builds.zigtools.org/zls-x86_64-linux-0.17.1.tar.xz",
+			"arm64": "https://builds.zigtools.org/zls-aarch64-linux-0.17.1.tar.xz",
+		},
+		map[string]string{
+			"amd64": "ea33f60cf1dc01bffd8c3894ebbef1979268b4e3377851fa1beb5366d369c183",
+			"arm64": "b3db1b59665c43843dd903c8212c325e140892cb61c474b36745e41129ed5ccc",
+		}, []string{"builds.zigtools.org"}},
 }
 
-// releaseHosts are added to the build's allowlist when a release is used.
-var releaseHosts = []string{"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
-
 // buildSpecs turns package specs into the install script's arguments
-// (releases become bin:name=url=sha) and says whether any is a release.
-func buildSpecs(pkgs []string) ([]string, bool) {
-	var out []string
-	rel := false
+// (releases become bin:name=url=sha) and lists the hosts releases need.
+func buildSpecs(pkgs []string) (specs, hosts []string) {
 	for _, p := range pkgs {
-		if r, ok := releases[strings.TrimPrefix(p, "bin:")]; ok && r.URL[runtime.GOARCH] != "" {
-			name := strings.TrimPrefix(p, "bin:")
-			out = append(out, "bin:"+name+"="+r.URL[runtime.GOARCH]+"="+r.SHA256[runtime.GOARCH])
-			rel = true
+		name := strings.TrimPrefix(p, "bin:")
+		if r, ok := releases[name]; ok && r.URL[runtime.GOARCH] != "" {
+			specs = append(specs, "bin:"+name+"="+r.URL[runtime.GOARCH]+"="+r.SHA256[runtime.GOARCH])
+			hosts = append(hosts, r.Hosts...)
 			continue
 		}
-		out = append(out, p)
+		specs = append(specs, p)
 	}
-	return out, rel
+	return specs, hosts
 }
 
 // displayName: "starship 1.28.1" for releases, else the spec.
@@ -92,7 +131,7 @@ func displayName(p string) string {
 }
 
 // recipeVersion changes the key when the install script changes.
-const recipeVersion = "10"
+const recipeVersion = "11"
 
 // dnfMirror and pacmanMirror point the package manager at the one mirror
 // the proxy allows.
@@ -146,12 +185,21 @@ if [ -n "$want" ] && ! install $want >/dev/null; then
 fi
 # Release binaries: name=url=sha256, all pinned in camp.
 for b in $bins; do
-  n=${b%%=*} r=${b#*=}; u=${r%=*} h=${r##*=} t=/tmp/camp-$n.tar.gz
+  n=${b%%=*} r=${b#*=}; u=${r%=*} h=${r##*=} t=/tmp/camp-$n.download d=/tmp/camp-$n.dir
+  rm -rf "$d"
   if { curl -fsSL -o "$t" "$u" 2>/dev/null || wget -qO "$t" "$u" 2>/dev/null; } &&
     echo "$h  $t" | sha256sum -c - >/dev/null 2>&1 &&
-    tar -xzf "$t" -C /usr/local/bin "$n" && chmod 755 "/usr/local/bin/$n"; then :
+    mkdir "$d" && case "$u" in
+      *.tar.gz) tar -xzf "$t" --no-same-owner -C "$d" ;;
+      *.tar.xz) tar -xJf "$t" --no-same-owner -C "$d" ;;
+      *) mv -f "$t" "$d/$n" ;;
+    esac && if [ -f "$d/$n" ]; then
+      mv -f "$d/$n" "/usr/local/bin/$n" && chown 0:0 "/usr/local/bin/$n" && chmod 755 "/usr/local/bin/$n"
+    else # a folder: name-version/{name,lib,...}
+      rm -rf "/usr/local/lib/$n" && mv "$d"/* "/usr/local/lib/$n" && ln -sf "../lib/$n/$n" "/usr/local/bin/$n" && [ -x "/usr/local/bin/$n" ]
+    fi; then :
   else echo "camp-missing: $n"; fi
-  rm -f "$t"
+  rm -rf "$t" "$d"
 done
 case $pm in
   dnf) dnf clean all -q ;;
@@ -177,8 +225,6 @@ const DefaultPackages = `# Packages camp installs into every dev container, on t
 # fzf
 # bat
 `
-
-var pkgRE = regexp.MustCompile(`^(?:(?:dnf|apt|pacman):)?[a-z0-9][a-z0-9+._-]*$`)
 
 // toolPackages are what each NeedsTool program is called.
 var toolPackages = map[string][]string{
@@ -209,7 +255,7 @@ func readPackages(path string) ([]string, error) {
 		if l == "" || strings.HasPrefix(l, "#") {
 			continue
 		}
-		if !pkgRE.MatchString(l) {
+		if !project.ValidPackage(l) {
 			return nil, fmt.Errorf("%s line %d: %q isn't a package name", path, i+1, l)
 		}
 		out = append(out, l)
@@ -261,7 +307,7 @@ func (s *session) personalImage(ctx context.Context, base string, detail func(st
 	if err != nil {
 		return base, nil, nil, false, err
 	}
-	vscode := vscodeWanted() && vscodeServer[runtime.GOARCH].URL != ""
+	vscode := s.wantsCode() && vscodeServer[runtime.GOARCH].URL != ""
 	if len(pkgs) == 0 && !vscode {
 		return base, nil, nil, false, nil
 	}
@@ -274,7 +320,7 @@ func (s *session) personalImage(ctx context.Context, base string, detail func(st
 	if nvim != nil {
 		pkgs = append(pkgs, nvimTools...)
 	}
-	specs, rel := buildSpecs(pkgs)
+	specs, hosts := buildSpecs(pkgs)
 	if vscode {
 		// Not in pkgs: a distro without one of these names stays quiet.
 		specs = append(specs, vscodeDeps...)
@@ -282,10 +328,7 @@ func (s *session) personalImage(ctx context.Context, base string, detail func(st
 	run, _ := json.Marshal(append([]string{"sh", "-c", installScript, "sh"}, specs...))
 	var stages []stage
 	if len(specs) > 0 {
-		st := stage{name: "your packages", body: "RUN " + string(run) + "\n", key: strings.Join(specs, "\x00"), allow: mirrorHosts}
-		if rel {
-			st.allow = append(slices.Clone(mirrorHosts), releaseHosts...)
-		}
+		st := stage{name: "your packages", body: "RUN " + string(run) + "\n", key: strings.Join(specs, "\x00"), allow: slices.Concat(mirrorHosts, hosts)}
 		stages = append(stages, st)
 	}
 	if vscode {
@@ -504,7 +547,7 @@ func (s *session) addPersonal(ctx context.Context, ui UI, base string) string {
 	for i, p := range pkgs {
 		names[i] = displayName(p)
 	}
-	if img != base && vscodeWanted() {
+	if img != base && s.wantsCode() {
 		names = append(names, "VS Code "+vscodeVersion)
 	}
 	if len(names) == 0 {

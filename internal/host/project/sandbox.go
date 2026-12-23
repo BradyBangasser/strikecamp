@@ -13,9 +13,10 @@ type SandboxOptions struct {
 	Name     string   // "" picks the next free box-N
 	OS       string   // a key from OSes; default yours
 	Kits     []string // languages: tools and registries
-	Packages []string // distro packages, already checked
+	Packages []string // other tools and distro packages, already checked
 	Allow    []string // more domains or presets
 	Ports    []int
+	Code     bool // VS Code beside the shell
 }
 
 // sandboxWords are camp sandbox's subcommands, so not names.
@@ -26,7 +27,7 @@ func (p *Project) NotSandbox() error {
 	if !p.Sandbox {
 		return nil
 	}
-	return fmt.Errorf("%s is a sandbox, with no repo or remote; camp sandbox %s opens it and camp sandbox rm %s deletes it", p.Name, p.Name, p.Name)
+	return fmt.Errorf("%s is a sandbox, with no repo or remote; `camp sandbox %s` opens it and `camp sandbox rm %s` deletes it", p.Name, p.Name, p.Name)
 }
 
 // NewSandbox records a sandbox. Its proxy allows its OS's package mirror
@@ -44,7 +45,7 @@ func NewSandbox(o SandboxOptions) (*Project, error) {
 			return nil, fmt.Errorf("unknown language %q (languages: %s)", k, KitKeys())
 		}
 	}
-	allow, err := ExpandAllowStrict(slices.Concat([]string{base.Distro}, o.Kits, o.Allow))
+	allow, err := ExpandAllowStrict(slices.Concat([]string{base.Distro}, toolPresets(slices.Concat(o.Kits, o.Packages)), o.Allow))
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +53,7 @@ func NewSandbox(o SandboxOptions) (*Project, error) {
 		return nil, err
 	}
 	if slices.Contains(sandboxWords, o.Name) {
-		return nil, fmt.Errorf("%q is a camp sandbox command; pick another name", o.Name)
+		return nil, fmt.Errorf("%q is a `camp sandbox` command; pick another name", o.Name)
 	}
 	auto := o.Name == ""
 	for n := 1; ; n++ {
@@ -75,7 +76,7 @@ func NewSandbox(o SandboxOptions) (*Project, error) {
 			return nil, err
 		}
 		p := &Project{Name: o.Name, Branch: "main", Image: base.Image, Allowlist: allow, Ports: o.Ports, Kits: o.Kits,
-			Packages: o.Packages, Env: EnvMine, Sandbox: true, CreatedAt: time.Now().UTC(), dir: dir}
+			Packages: o.Packages, Code: o.Code, Env: EnvMine, Sandbox: true, CreatedAt: time.Now().UTC(), dir: dir}
 		if err := p.Save(); err != nil {
 			os.RemoveAll(dir)
 			return nil, err

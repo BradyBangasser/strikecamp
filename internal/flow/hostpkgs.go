@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/run"
 )
 
@@ -36,7 +37,7 @@ func parseHistory(text string) []string {
 			continue
 		}
 		m := nevraRE.FindStringSubmatch(f[1])
-		if m == nil || strings.HasPrefix(m[1], "kernel") || !pkgRE.MatchString(m[1]) {
+		if m == nil || strings.HasPrefix(m[1], "kernel") || !project.ValidPackage(m[1]) {
 			continue
 		}
 		if !slices.Contains(out, m[1]) {

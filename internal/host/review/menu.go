@@ -122,7 +122,7 @@ func (t *Terminal) menu(indent string, items []MenuItem, cur int, checks []bool)
 				}
 			}
 			pad := strings.Repeat(" ", width-len(it.Key)+2)
-			fmt.Fprintf(&b, "\r\x1b[2K%s%s%s%s%s%s\n", indent, pointer, box, label, pad, t.st.Dim(sanitize.String(it.Note)))
+			fmt.Fprintf(&b, "\r\x1b[2K%s%s%s%s%s%s\n", indent, pointer, box, label, pad, t.st.Rich(sanitize.String(it.Note), DimCode))
 		}
 		fmt.Fprintf(&b, "\r\x1b[2K%s%s\n", indent, t.st.Dim(help))
 		fmt.Fprint(t.out, b.String())

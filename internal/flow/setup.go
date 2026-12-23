@@ -240,14 +240,14 @@ func Checks(ctx context.Context) []Check {
 	if id.Name != "" && id.Email != "" {
 		cs = append(cs, Check{"git identity", true, false, id.Name + " <" + id.Email + ">"})
 	} else {
-		cs = append(cs, Check{"git identity", false, false, `commits will say "strikecamp"; set git config --global user.name and user.email`})
+		cs = append(cs, Check{"git identity", false, false, "commits will say \"strikecamp\"; set them with `git config --global user.name` and `user.email`"})
 	}
 	if _, err := exec.LookPath("gh"); err != nil {
-		cs = append(cs, Check{"gh", false, false, "not installed: camp new --create needs it; other remotes work"})
+		cs = append(cs, Check{"gh", false, false, "not installed: `camp new --create` needs it; other remotes work"})
 	} else if _, _, err := run.Run(ctx, run.Spec{Name: "gh", Args: []string{"auth", "status"}}); err != nil {
-		cs = append(cs, Check{"gh", false, false, "installed but not logged in: run gh auth login"})
+		cs = append(cs, Check{"gh", false, false, "installed but not logged in: run `gh auth login`"})
 	} else {
-		cs = append(cs, Check{"gh", true, false, "logged in: camp new --create works"})
+		cs = append(cs, Check{"gh", true, false, "logged in: `camp new --create` works"})
 	}
 	return cs
 }

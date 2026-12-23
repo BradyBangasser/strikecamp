@@ -64,8 +64,13 @@ type Project struct {
 	// Sandbox is a container to play in, with no repo: no remote, staging
 	// server or token, so nothing in it can be pushed (sandbox.go).
 	Sandbox bool `json:"sandbox,omitempty"`
-	// Packages are a sandbox's extra distro packages.
+	// Packages are other tools (tools.go) and distro packages.
 	Packages []string `json:"packages,omitempty"`
+	// Pending are a sandbox's tools not yet installed in its container.
+	Pending []string `json:"pending,omitempty"`
+	// Code: VS Code was asked for (camp sandbox --code, camp code), so it
+	// starts with the shell even without your settings on the dotfiles list.
+	Code bool `json:"code,omitempty"`
 
 	dir     string
 	sidecar string
@@ -219,7 +224,7 @@ func Load(name string) (*Project, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "project.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no project %q (run camp new first)", name)
+		return nil, fmt.Errorf("no project %q (run `camp new` first)", name)
 	}
 	if err != nil {
 		return nil, err

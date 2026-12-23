@@ -58,11 +58,11 @@ STRIKECAMP_NO_UPDATE=1).`,
 			}
 			source := update.InCheckout(u.Exe) || !update.IsRelease(version)
 			if check {
-				how := "camp update installs it"
+				how := "`camp update` installs it"
 				if source {
 					how = "install.sh installs it"
 				}
-				fmt.Fprintf(out, "camp %s is available (this is %s); %s\n", latest, version, how)
+				fmt.Fprintln(out, term.Style().Rich(fmt.Sprintf("camp %s is available (this is %s); %s", latest, version, how), review.Plain))
 				return nil
 			}
 			if source {
@@ -118,7 +118,7 @@ func autoUpdate(args []string) {
 	s := update.LoadState()
 	if s.Installed != "" {
 		if s.Installed == version {
-			fmt.Fprintf(os.Stderr, "camp: updated to %s (camp update --auto off stops automatic updates)\n", version)
+			fmt.Fprintln(os.Stderr, review.StyleFor(os.Stderr).Rich("camp: updated to "+version+" (`camp update --auto off` stops automatic updates)", review.Plain))
 		}
 		s.Installed = ""
 		s.Save()

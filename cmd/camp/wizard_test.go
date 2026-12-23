@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"strikecamp/internal/host/hostgit"
 	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
+	"strikecamp/internal/host/templates"
 )
 
 func runWizard(t *testing.T, input string, pre project.NewOptions) (project.NewOptions, bool, string, error) {
@@ -82,7 +84,7 @@ func TestWizardValidatesAndRetries(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 	for _, want := range []string{"a remote is required", "invalid remote", "can't reach it: fatal: could not read from remote",
-		"reachable · empty", "invalid project name", "camp named taken already exists", "pick 1–5", "pick 1–4",
+		"reachable · empty", "invalid project name", "camp named taken already exists", fmt.Sprintf("pick 1–%d", len(templates.List)), "pick 1–4",
 		"│ template  Rust: cargo", "│ internet  rust (and the OS's package mirrors)", "│ branch    main"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q\n%s", want, out)

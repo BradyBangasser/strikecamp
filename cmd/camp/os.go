@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"strikecamp/internal/host/project"
+	"strikecamp/internal/host/review"
 )
 
 func osCmd() *cobra.Command {
@@ -29,7 +30,7 @@ env <name> repo), a devcontainer.json that names an image still wins.`,
 					return fmt.Errorf("--image needs a project name")
 				}
 				listOSes(project.DefaultOSKey(), "")
-				fmt.Printf("\n  %s\n", st.Dim("● your default for new projects (camp setup changes it)"))
+				fmt.Printf("\n  %s\n", st.Rich("● your default for new projects (`camp setup` changes it)", review.DimCode))
 				return nil
 			}
 			p, err := project.Load(args[0])
@@ -42,7 +43,7 @@ env <name> repo), a devcontainer.json that names an image still wins.`,
 			if len(args) == 1 && image == "" {
 				fmt.Printf("  %s runs %s\n\n", st.Bold(p.Name), describeImage(p.Image))
 				listOSes("", p.Image)
-				fmt.Printf("\n  %s\n", st.Dim("camp os "+p.Name+" <os> switches it"))
+				fmt.Printf("\n  %s\n", st.Rich("`camp os "+p.Name+" <os>` switches it", review.DimCode))
 				repoImageNote(p)
 				return nil
 			}
@@ -66,7 +67,7 @@ env <name> repo), a devcontainer.json that names an image still wins.`,
 			}
 			fmt.Printf("  %s %s: %s → %s\n", st.Green("✓"), st.Bold(p.Name), old, describeImage(image))
 			if !repoImageNote(p) {
-				fmt.Printf("  %s\n", st.Dim("takes effect at the next camp open "+p.Name+" (exit its shell first if it's open); your work is kept"))
+				fmt.Printf("  %s\n", st.Rich("takes effect at the next `camp open "+p.Name+"` (exit its shell first if it's open); your work is kept", review.DimCode))
 			}
 			return nil
 		},

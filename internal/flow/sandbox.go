@@ -24,9 +24,13 @@ type SandboxOptions struct {
 	Name string
 	// For a new one:
 	OS    string
-	Tools []string // languages (project.Kits) or distro packages
+	Tools []string // languages, other tools or distro packages; nil shows the picker
 	Allow []string
 	Ports []int
+
+	// Code opens VS Code beside the shell. A sandbox remembers it. If it's
+	// nil and the picker is shown, camp asks.
+	Code *bool
 
 	Remove bool // delete it at the end without asking
 	UI     UI
@@ -38,10 +42,13 @@ type SandboxOptions struct {
 // whether to save or delete.
 func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 	if !podman.Supported("build") {
-		return "", errors.New("camp sandbox doesn't work on Apptainer (camp engine podman switches)")
+		return "", errors.New("`camp sandbox` doesn't work on Apptainer (`camp engine podman` switches)")
 	}
 	created := false
 	if o.Name == "" || !project.Exists(o.Name) {
+		if err := pickNew(&o); err != nil {
+			return "", err
+		}
 		p, err := newSandbox(o)
 		if err != nil {
 			return "", err
@@ -53,10 +60,16 @@ func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 		return o.Name, err
 	}
 	if !s.p.Sandbox {
-		return o.Name, fmt.Errorf("%s is a project, not a sandbox (camp open %s)", o.Name, o.Name)
+		return o.Name, fmt.Errorf("%s is a project, not a sandbox (`camp open %s`)", o.Name, o.Name)
 	}
 	if !created && (o.OS != "" || len(o.Tools)+len(o.Allow)+len(o.Ports) > 0) {
-		return o.Name, fmt.Errorf("%s exists already: --os, --tools, --allow and --port are for new sandboxes (install packages inside it; camp allow %s <domain>)", o.Name, o.Name)
+		return o.Name, fmt.Errorf("%s exists already: --os, --tools, --allow and --port are for new sandboxes (`camp tools %s` adds tools, `camp allow %s <domain>` domains)", o.Name, o.Name, o.Name)
+	}
+	if o.Code != nil && *o.Code != s.p.Code {
+		s.p.Code = *o.Code
+		if err := s.p.Save(); err != nil {
+			return o.Name, err
+		}
 	}
 	verb := "Opening sandbox "
 	if created {
@@ -75,41 +88,74 @@ func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 	if !o.Shell {
 		return o.Name, nil
 	}
-	if err := s.attach(ctx, ui, func() {}); err != nil {
-		return o.Name, err
-	}
 	// Even if camp is being ended (a closed terminal), finish the job.
 	bg := context.WithoutCancel(ctx)
-	header(ui, "🏖", "Leaving "+o.Name)
-	keep := !o.Remove
-	if keep {
-		if keep, err = keepSandbox(ui, o.Name); err != nil {
+	for {
+		closeCode := s.openCodeWindow(ctx, ui, OpenOptions{Code: s.p.Code})
+		if err := s.attach(ctx, ui, closeCode); err != nil {
+			return o.Name, err
+		}
+		header(ui, "🏖", "Leaving "+o.Name)
+		choice := boxDelete
+		if !o.Remove {
+			if choice, err = leaveSandbox(ui, o.Name); err != nil {
+				s.stopAll(bg)
+				return o.Name, err
+			}
+		}
+		if choice == boxDelete {
+			return o.Name, s.deleteSandbox(bg, ui)
+		}
+		if choice == boxSave {
+			break
+		}
+		// Tools: install them, then back to the shell. Cancelling the
+		// picker goes back too.
+		if _, err := s.pickMore(ui); err != nil && !errors.Is(err, review.ErrCancelled) {
+			review.WarnOn(ui, err.Error())
+		} else if err := s.startSandbox(ctx, ui); err != nil {
 			s.stopAll(bg)
 			return o.Name, err
 		}
 	}
-	if !keep {
-		return o.Name, s.deleteSandbox(bg, ui)
-	}
 	if err := run1(ui, "Stopping it", func() error { s.stopAll(bg); return nil }); err != nil {
 		return o.Name, err
 	}
-	info(ui, "saved "+o.Name+"; camp sandbox "+o.Name+" opens it again, camp sandbox rm "+o.Name+" deletes it")
+	info(ui, "saved "+o.Name+"; `camp sandbox "+o.Name+"` opens it again, `camp sandbox rm "+o.Name+"` deletes it")
 	return o.Name, nil
 }
 
-func newSandbox(o SandboxOptions) (*project.Project, error) {
-	n := project.SandboxOptions{Name: o.Name, OS: o.OS, Allow: o.Allow, Ports: o.Ports}
-	for _, t := range o.Tools {
-		if _, ok := project.FindKit(t); ok {
-			n.Kits = append(n.Kits, t)
-		} else if pkgRE.MatchString(t) {
-			n.Packages = append(n.Packages, t)
-		} else {
-			return nil, fmt.Errorf("%q is neither a language (%s) nor a package name", t, project.KitKeys())
-		}
+// pickNew asks for a new sandbox's tools, and whether to open VS Code, on
+// a terminal and unless they were given.
+func pickNew(o *SandboxOptions) error {
+	if !o.Shell || o.Tools != nil {
+		return nil
 	}
-	return project.NewSandbox(n)
+	header(o.UI, "🧰", "Tools for the sandbox")
+	names, err := PickTools(o.UI, nil, nil)
+	if errors.Is(err, ErrNoPicker) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	o.Tools = names
+	if o.Code == nil && codeAvailable() {
+		yes, err := o.UI.Confirm("Open VS Code beside the shell?", vscodeWanted())
+		if err != nil {
+			return err
+		}
+		o.Code = &yes
+	}
+	return nil
+}
+
+func newSandbox(o SandboxOptions) (*project.Project, error) {
+	kits, pkgs, err := project.SplitTools(o.Tools)
+	if err != nil {
+		return nil, err
+	}
+	return project.NewSandbox(project.SandboxOptions{Name: o.Name, OS: o.OS, Kits: kits, Packages: pkgs,
+		Allow: o.Allow, Ports: o.Ports, Code: o.Code != nil && *o.Code})
 }
 
 // startSandbox starts the sandbox's proxy and container. An existing
@@ -139,7 +185,17 @@ func (s *session) startSandbox(ctx context.Context, ui UI) error {
 	} else if err := s.createSandbox(ctx, ui); err != nil {
 		return err
 	}
+	s.installPending(ctx, ui)
 	s.copyConfigs(ctx, ui)
+	if s.p.Code {
+		// The sidecar runs on a fresh image with the same tools: it shares
+		// /work with the sandbox, not what you installed by hand.
+		if image, err := s.codeImage(ctx, ui); err != nil {
+			review.WarnOn(ui, "VS Code didn't start: "+err.Error())
+		} else {
+			s.codeStep(ctx, ui, image)
+		}
+	}
 	s.sandboxBanner(ctx, ui)
 	return nil
 }
@@ -216,38 +272,52 @@ func (s *session) sandboxBanner(ctx context.Context, ui UI) {
 			lines = append(lines, fmt.Sprintf("port %d → http://127.0.0.1:%d", port, port))
 		}
 	}
+	if ok, _ := podman.Running(ctx, s.p.Sidecar(project.SidecarCode).SidecarName()); ok {
+		lines = append(lines, "VS Code: its own window (`camp code "+s.p.Name+"` reopens it), with the files in "+config.Workspace)
+	}
 	install := "sudo dnf install"
 	if o, ok := project.OSForImage(s.p.Image); ok {
 		switch o.Distro {
 		case "ubuntu", "debian":
-			install = "sudo apt update, then sudo apt install"
+			install = "sudo apt update && sudo apt install"
 		case "arch":
 			install = "sudo pacman -Sy"
 		}
 	}
-	lines = append(lines, "add packages with "+install,
-		"on your computer, camp allow "+s.p.Name+" <domain> lets it reach more",
-		"exit the shell to save or delete it")
+	lines = append(lines, "add packages with `"+install+"`",
+		"on your computer, `camp allow "+s.p.Name+" <domain>` lets it reach more",
+		"exit the shell to add tools, save or delete it")
 	s.putSummary(ctx, ui, "sandbox", nil, lines)
 }
 
-// keepSandbox asks what to do as the shell ends. Anything but a clear
+const (
+	boxSave = iota
+	boxTools
+	boxDelete
+)
+
+// leaveSandbox asks what to do as the shell ends. Anything but a clear
 // "delete" keeps it.
-func keepSandbox(ui UI, name string) (bool, error) {
+func leaveSandbox(ui UI, name string) (int, error) {
 	if m, ok := ui.(interface {
 		Select(string, []review.MenuItem, int) (int, error)
 		Interactive() bool
 	}); ok && m.Interactive() {
 		i, err := m.Select("  ", []review.MenuItem{
 			{Key: "Save", Note: "keep it on disk, stopped, with everything you installed"},
+			{Key: "Add tools", Note: "pick languages, tools or AI agents to install, then return to the shell"},
 			{Key: "Delete", Note: "delete it and every file in it"},
-		}, 0)
+		}, boxSave)
 		if errors.Is(err, review.ErrCancelled) {
-			return true, nil
+			return boxSave, nil
 		}
-		return i != 1, err
+		return i, err
 	}
-	return ui.Confirm("Save "+name+" (No deletes it and every file in it)?", true)
+	save, err := ui.Confirm("Save "+name+" (No deletes it and every file in it)?", true)
+	if err != nil || save {
+		return boxSave, err
+	}
+	return boxDelete, nil
 }
 
 func (s *session) deleteSandbox(ctx context.Context, ui UI) error {

@@ -164,8 +164,16 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 		return err
 	case choice == leaveKeep:
 		s.stopAll(ctx)
-		info(ui, "kept "+p.Name+" (stopped); camp open "+p.Name+" continues it, camp close "+p.Name+" saves it, camp discard "+p.Name+" throws it away")
+		info(ui, "kept "+p.Name+" (stopped); `camp open "+p.Name+"` continues it, `camp close "+p.Name+"` saves it, `camp discard "+p.Name+"` throws it away")
 		return nil
+	case choice == leaveTools:
+		// Reopening builds the tools into the project's image and makes the
+		// container again from it; /work, a volume, stays.
+		if _, err := s.pickMore(ui); err != nil && !errors.Is(err, review.ErrCancelled) {
+			s.stopAll(ctx)
+			return err
+		}
+		return Open(ctx, name, o)
 	case choice == leaveDiscard:
 		return Discard(ctx, name, DiscardOptions{UI: ui})
 	}
@@ -227,6 +235,7 @@ const (
 	leaveSave = iota
 	leaveKeep
 	leaveDiscard
+	leaveTools
 )
 
 // leaveChoice asks what to do with the project as the shell ends: an
@@ -236,11 +245,15 @@ func leaveChoice(ui UI, name string) (int, error) {
 		Select(string, []review.MenuItem, int) (int, error)
 		Interactive() bool
 	}); ok && m.Interactive() {
-		i, err := m.Select("  ", []review.MenuItem{
+		items := []review.MenuItem{
 			{Key: "Save", Note: "review and push your work, then free the disk"},
 			{Key: "Keep", Note: "leave it on disk, stopped, to continue later"},
 			{Key: "Discard", Note: "throw away what isn't pushed, then free the disk"},
-		}, leaveSave)
+		}
+		if podman.Supported("build") {
+			items = append(items, review.MenuItem{Key: "Add tools", Note: "pick languages, tools or AI agents, then return to the shell"})
+		}
+		i, err := m.Select("  ", items, leaveSave)
 		if errors.Is(err, review.ErrCancelled) {
 			return leaveKeep, nil // q or Ctrl-C: the safe choice
 		}
@@ -348,19 +361,19 @@ func (s *session) readyBanner(ctx context.Context, ui UI, shell bool) {
 		}
 	}
 	if n > 0 {
-		lines = append(lines, "camp browse "+s.p.Name+" opens them in a throwaway browser profile")
+		lines = append(lines, "`camp browse "+s.p.Name+"` opens them in a throwaway browser profile")
 	}
 	if ok, _ := podman.Running(ctx, s.p.Sidecar("code").SidecarName()); ok {
-		lines = append(lines, "VS Code: its own window (camp code "+s.p.Name+" reopens it)")
+		lines = append(lines, "VS Code: its own window (`camp code "+s.p.Name+"` reopens it)")
 	}
 	if shell && podman.Supported("build") {
-		lines = append(lines, "camp run builds and runs your working files in a container of their own (also camp run "+s.p.Name+" on your computer)")
+		lines = append(lines, "`camp run` builds and runs your working files in a container of their own (also `camp run "+s.p.Name+"` on your computer)")
 	}
 	if shell {
 		if wip, _ := s.g.RevParse(ctx, hostgit.RemoteRefs+"heads/"+s.p.WIPBranch()); wip != "" {
-			lines = append(lines, "work saved by a previous exit is on "+s.p.WIPBranch()+": git switch "+s.p.WIPBranch())
+			lines = append(lines, "work saved by a previous exit is on "+s.p.WIPBranch()+": `git switch "+s.p.WIPBranch()+"`")
 		}
-		lines = append(lines, "exit the shell to save, keep or discard it")
+		lines = append(lines, "exit the shell to add tools, or to save, keep or discard it")
 	}
 	if r, ok := ui.(interface {
 		Ready(title, ref string, s *hostgit.Summary, lines []string)

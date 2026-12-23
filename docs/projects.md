@@ -39,6 +39,7 @@ remote's first commit, authored by you:
 | blank | none (the default) | |
 | rust | rust, cargo, rustfmt, clippy, gcc | |
 | go | golang | |
+| zig | zig (0.17.1, its own release, pinned by SHA-256) | |
 | node | nodejs, npm | 3000 |
 | python | python3, pip, venv | 8000 |
 
@@ -64,13 +65,14 @@ reopen doesn't reinstall the toolchain; about 0.5 to 1.5 GB) and
 `camp allow <name> rust` adds a preset's domains; `--remove` takes them
 out. Presets: rust (crates.io, index.crates.io, static.crates.io,
 static.rust-lang.org, sh.rustup.rs), go (proxy.golang.org,
-sum.golang.org, go.dev, dl.google.com), node, python, ruby, java,
+sum.golang.org, go.dev, dl.google.com), zig (pkg.hexops.org, a mirror on Zig's own list,
+builds.zigtools.org, ziglang.org), node, python, ruby, java,
 dotnet, github, and the OS mirrors fedora, ubuntu, debian, arch. They
 work in `--allow` and the prompts too.
 
 At `camp open`, camp lists the files at the root of the commit (in the
 host bare repo) and offers the matching preset: Cargo.toml → rust,
-go.mod → go, package.json → node, pyproject.toml/requirements.txt →
+go.mod → go, build.zig → zig, package.json → node, pyproject.toml/requirements.txt →
 python, Gemfile, pom.xml/build.gradle, global.json. A no is remembered
 in project.json (`declined_presets`).
 
@@ -105,8 +107,9 @@ modules fetched directly from a VCS (GOPROXY=direct) also need its host.
 
 ## `camp setup`: your profile
 
-Runs by itself the first time you create or open a project in a terminal
-(Ctrl-D skips it for good; `camp setup` runs it again). Four steps:
+Runs at the end of `install.sh` or, if that was skipped, the first time you
+create or open a project in a terminal (Ctrl-D skips it for good; `camp
+setup` runs it again). Four steps:
 
 1. **Checks:** rootless Podman and git (needed), your git identity and gh
    (optional; it says what you lose without them).
@@ -176,7 +179,31 @@ otherwise (pipes, scripts, tests) they fall back to numbered prompts.
 Slow steps (checking a remote, looking at your machine, creating a gh
 repo) show a spinner.
 
-## Languages (`camp tools`)
+## Tools and languages (`camp tools`)
+
+`camp tools <name>` shows a list to tick: languages, command-line tools, AI
+agents (Claude Code, Copilot CLI). Typing searches it, and any other name
+can be added as a distro package. `camp tools <name> go claude jq` skips the
+list, `--list` prints what's set up, `--remove` takes tools off a project.
+**Add tools** in the menu when you leave the shell shows the same list and
+then brings you back to the shell; programs running in the old one have ended.
+
+- A **project** gets its tools in an image of its own (below). Adding some
+  makes the dev container again from the new image: `/work` stays, other
+  changes in the container don't.
+- A **sandbox** gets them installed in its container, which is never
+  replaced. If that fails they wait for the next open. They can't be
+  unticked; remove packages inside it.
+
+The picker runs on the host only: the container's `camp` command can't ask
+for tools. The agents come from their own releases, with version and SHA-256
+pinned in camp (`releases` in `internal/flow/personal.go`), and put the
+domains they need on the allowlist (the `claude` and `copilot` presets;
+Copilot's includes github.com, where code could also be sent). camp gives
+them no login: sign in inside the container if you accept that what runs
+there can read that login.
+
+### Languages
 
 When `camp open` sees a language's marker at the repo root (Cargo.toml,
 go.mod, package.json, pyproject.toml…, read from the host's bare repo), it
@@ -192,8 +219,7 @@ offers that language's setup once:
   installed in the project's VS Code sidecar from the marketplace.
 - **on the allowlist:** its registry (the preset of the same name).
 
-A no is remembered. `camp tools <name>` lists a project's languages; `camp
-tools <name> rust go` adds them, `--remove` takes them away. Projects made
+A no is remembered; `camp tools` sets it up later. Projects made
 from a template start with its language. The repo's own
 `customizations.vscode.extensions` (the Dev Containers standard) are
 installed too; they're part of the config you approve.
@@ -216,23 +242,29 @@ configs, sudo, a shell. There's no repo, remote, staging server or token, so
 nothing in it can be pushed.
 
 ```
-camp sandbox                       a new one, named box-1, box-2, ...
+camp sandbox                       pick tools for a new one, named box-1, ...
 camp sandbox demo                  open demo, or make it
 camp sandbox --tools go,ripgrep    with languages or packages installed
+camp sandbox --code                with VS Code beside the shell
 camp sandbox --rm                  delete it at the end without asking
 camp sandbox list | rm <name>
 ```
 
 Leaving the shell asks: **Save** keeps the container, stopped, with what you
-installed; **Delete** removes it, its files and its images. q or Ctrl-C
+installed; **Add tools** installs more and returns to the shell; **Delete** removes it, its files and its images. q or Ctrl-C
 saves. camp never replaces a saved sandbox's container, so changes to your
 packages or configs reach only new ones. `camp clean` and `camp uninstall`
 treat a saved sandbox as unsaved work: they keep it unless `--force`.
 
-Its proxy allows the OS's package mirror and the registries of the languages
-in `--tools`; `camp allow <name> <domain>` adds more, also while it's open.
+Its proxy allows the OS's package mirror and what the picked tools need
+(languages' registries, agents' services); `camp allow <name> <domain>` adds more, also while it's open.
 `--os`, `--port` and `--allow` work as in `camp new`; `camp browse` and `camp
-netlog` work too. Commands about a repo refuse it. Not on Apptainer.
+netlog` work too.
+
+VS Code (`--code`, a yes after picking tools, or `camp code <name>` later) is
+remembered per sandbox. It runs in its own container, as for projects, on a
+fresh image with the same tools: it shares `/work` with the sandbox, but not
+packages you installed by hand or files elsewhere. Commands about a repo refuse it. Not on Apptainer.
 
 ## Installing and uninstalling
 
@@ -245,8 +277,9 @@ there for `--create`), downloads the latest release for your computer, checks
 its SHA-256 against the release's `checksums.txt` and installs it to
 `~/.local/bin/camp`, with no sudo. Options (after `sh -s --` when piped):
 `--prefix DIR` for `DIR/bin`, `--version vX.Y.Z`, `--source` to build the
-checkout it's in with Go instead. Run from a terminal, it offers `camp
-setup`, which offers tab completion.
+checkout it's in with Go instead. From a terminal, also when piped from
+curl, it then runs `camp setup` if it has never run (`--no-setup` skips
+that), which offers tab completion.
 
 Releases are made by `.github/workflows/release.yml` on every push to main:
 the binaries, `checksums.txt` and `install.sh`.

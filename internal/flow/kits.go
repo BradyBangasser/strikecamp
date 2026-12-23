@@ -49,7 +49,7 @@ func (s *session) suggestKits(ctx context.Context, ui UI) error {
 		var parts []string
 		if wantKit {
 			parts = append(parts, "in the container: "+kit.Label)
-			if vscodeWanted() {
+			if s.wantsCode() {
 				parts = append(parts, "in VS Code: "+strings.Join(kit.Extensions, ", "))
 			}
 		}
@@ -66,7 +66,7 @@ func (s *session) suggestKits(ctx context.Context, ui UI) error {
 		}
 		if !ok {
 			s.p.DeclinedPresets = append(s.p.DeclinedPresets, pr.Key)
-			info(ui, fmt.Sprintf("not asking again; set it up later with camp tools %s %s", s.p.Name, pr.Key))
+			info(ui, fmt.Sprintf("not asking again; set it up later with `camp tools %s %s`", s.p.Name, pr.Key))
 			if err := s.p.Save(); err != nil {
 				return err
 			}
@@ -83,29 +83,8 @@ func (s *session) suggestKits(ctx context.Context, ui UI) error {
 	return nil
 }
 
-// kitSpecs are the package specs of the project's languages.
-func kitSpecs(keys []string) []string {
-	var specs []string
-	for _, k := range keys {
-		if kit, ok := project.FindKit(k); ok {
-			for _, p := range kit.Packages {
-				if !slices.Contains(specs, p) {
-					specs = append(specs, p)
-				}
-			}
-		}
-	}
-	slices.Sort(specs)
-	return specs
-}
-
-// toolSpecs are the package specs of the project's own tools: its
-// languages and, in a sandbox, the packages it was made with.
-func (s *session) toolSpecs() []string {
-	specs := append(kitSpecs(s.p.Kits), s.p.Packages...)
-	slices.Sort(specs)
-	return slices.Compact(specs)
-}
+// toolSpecs are the package specs of the project's own tools.
+func (s *session) toolSpecs() []string { return project.ToolSpecs(s.p.ToolNames()) }
 
 // codeExtensions are what VS Code installs: the repo's own list
 // (customizations.vscode.extensions, approved with its config) and the
@@ -131,9 +110,11 @@ const kitRepo = "localhost/camp-kit-"
 
 // kitImage is from plus the project's language tools: an image of the
 // project's own (kept through close, deleted by done), built through the
-// package build proxy, which reaches only the distro's mirrors.
+// package build proxy, which reaches only the distro's mirrors and, for
+// tools camp pins releases of (AI agents), where those come from.
 func (s *session) kitImage(ctx context.Context, from string, detail func(string)) (string, []string, bool, error) {
 	specs := s.toolSpecs()
+	args, hosts := buildSpecs(specs)
 	if len(specs) == 0 {
 		return from, nil, false, nil
 	}
@@ -143,7 +124,7 @@ func (s *session) kitImage(ctx context.Context, from string, detail func(string)
 	}
 	user = strings.TrimSpace(user)
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s", recipeVersion, from, user, strings.Join(specs, "\x00"))
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s", recipeVersion, from, user, strings.Join(args, "\x00"))
 	tag := kitRepo + s.p.Name + ":" + hex.EncodeToString(h.Sum(nil))[:16]
 	built := false
 	switch err := podman.CheckOwned(ctx, podman.Image, tag, s.p.Name); {
@@ -151,11 +132,11 @@ func (s *session) kitImage(ctx context.Context, from string, detail func(string)
 		if detail != nil {
 			detail("building")
 		}
-		run, _ := json.Marshal(append([]string{"sh", "-c", installScript, "sh"}, specs...))
+		run, _ := json.Marshal(append([]string{"sh", "-c", installScript, "sh"}, args...))
 		b := &builder{ps: &session{p: &project.Project{Name: personalOwner}}}
 		defer b.close(ctx)
-		st := stage{name: "language tools", body: "RUN " + string(run) + "\n", key: strings.Join(specs, "\x00"),
-			allow: mirrorHosts, owner: s.p.Name}
+		st := stage{name: "language tools", body: "RUN " + string(run) + "\n", key: strings.Join(args, "\x00"),
+			allow: slices.Concat(mirrorHosts, hosts), owner: s.p.Name}
 		if err := b.build(ctx, from, user, tag, "", st, specs); err != nil {
 			return from, nil, false, err
 		}
@@ -203,7 +184,7 @@ func (s *session) addKits(ctx context.Context, ui UI, from string) string {
 		review.WarnOn(ui, "the tools weren't added; opening without them: "+err.Error())
 		return from
 	}
-	note := strings.Join(slices.Concat(s.p.Kits, s.p.Packages), ", ")
+	note := strings.Join(s.p.ToolNames(), ", ")
 	if built {
 		note += " (built)"
 	}

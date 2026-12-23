@@ -147,7 +147,7 @@ func (s *step) DoneWith(note string, err error) {
 	}
 	line := fmt.Sprintf("  %s %s", mark, title)
 	if note != "" {
-		line += "  " + sanitize.String(note)
+		line += "  " + t.emph(sanitize.String(note))
 	}
 	if took := time.Since(s.start); took >= 500*time.Millisecond {
 		line += " " + t.st.Dim(elapsed(took))

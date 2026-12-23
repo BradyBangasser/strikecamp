@@ -123,7 +123,7 @@ func (w *wizard) run(ctx context.Context, pre project.NewOptions, g ghOptions) (
 		if !slices.ContainsFunc(opts, func(x option) bool { return x.key == def }) {
 			opts = append(opts, option{def, osLabel(project.NewOptions{OS: def})})
 		}
-		if o.OS, err = w.choose(4, "OS", "the dev container's base; camp os changes it later", opts, def); err != nil {
+		if o.OS, err = w.choose(4, "OS", "the dev container's base; `camp os` changes it later", opts, def); err != nil {
 			return o, g, false, err
 		}
 	}
@@ -153,7 +153,7 @@ func (w *wizard) summary(o project.NewOptions, g ghOptions) {
 		ports = append(slices.Clone(t.Ports), ports...)
 	}
 	if len(allow) == 0 {
-		rows = append(rows, [2]string{"internet", "none (camp allow adds domains or presets)"})
+		rows = append(rows, [2]string{"internet", "none (`camp allow` adds domains or presets)"})
 	} else {
 		rows = append(rows, [2]string{"internet", strings.Join(allow, ", ") + " (and the OS's package mirrors)"})
 	}

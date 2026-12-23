@@ -125,7 +125,7 @@ func RunNetLog(ctx context.Context, name string) (string, error) {
 		all += "# " + k.title + "\n" + sanitize.String(out)
 	}
 	if all == "" {
-		return "", fmt.Errorf("camp run hasn't been used since %s was opened", name)
+		return "", fmt.Errorf("`camp run` hasn't been used since %s was opened", name)
 	}
 	return all, nil
 }

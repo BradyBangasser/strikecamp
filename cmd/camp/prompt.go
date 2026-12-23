@@ -27,21 +27,23 @@ func (w *prompter) say(format string, a ...any) { fmt.Fprintf(w.t.Out(), format+
 func (w *prompter) title(icon, title, sub string) {
 	w.say("")
 	w.say("  %s  %s", icon, w.st.Bold(title))
-	w.say("     %s", w.st.Dim(sub))
+	w.say("     %s", w.st.Rich(sub, review.DimCode))
 }
 
 // step prints a step heading.
 func (w *prompter) step(n int, label, hint string) {
 	w.say("")
-	w.say("  %s  %s  %s", w.st.Dim(fmt.Sprintf("%d/%d", n, w.steps)), w.st.Bold(label), w.st.Dim(hint))
+	w.say("  %s  %s  %s", w.st.Dim(fmt.Sprintf("%d/%d", n, w.steps)), w.st.Bold(label), w.st.Rich(hint, review.DimCode))
 }
 
 func (w *prompter) ok(format string, a ...any) {
-	w.say("       %s %s", w.st.Green("✓"), fmt.Sprintf(format, a...))
+	w.say("       %s %s", w.st.Green("✓"), w.st.Rich(fmt.Sprintf(format, a...), review.Plain))
 }
-func (w *prompter) bad(msg string) { w.say("       %s %s", w.st.Red("✗"), sanitize.String(msg)) }
+func (w *prompter) bad(msg string) {
+	w.say("       %s %s", w.st.Red("✗"), w.st.Rich(sanitize.String(msg), review.Plain))
+}
 func (w *prompter) note(format string, a ...any) {
-	w.say("       %s", w.st.Dim(fmt.Sprintf(format, a...)))
+	w.say("       %s", w.st.Rich(fmt.Sprintf(format, a...), review.DimCode))
 }
 
 // read asks for one line; Ctrl-D cancels.
@@ -218,7 +220,7 @@ func (w *prompter) box(title string, rows [][2]string) {
 	w.say("")
 	w.say("  %s %s %s", w.st.Dim("┌"), w.st.Bold(title), w.st.Dim(strings.Repeat("─", max(4, 44-len(title)))))
 	for _, r := range rows {
-		w.say("  %s %-9s %s", w.st.Dim("│"), r[0], sanitize.String(r[1]))
+		w.say("  %s %-9s %s", w.st.Dim("│"), r[0], w.st.Rich(sanitize.String(r[1]), review.Plain))
 	}
 	w.say("  %s", w.st.Dim("└"+strings.Repeat("─", 46)))
 }

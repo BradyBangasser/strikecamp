@@ -139,10 +139,10 @@ func CloseAndReport(ctx context.Context, name string, ui UI) error {
 	if b, ok := ui.(interface{ Banner(string, []string) }); ok {
 		b.Banner(name+" is saved", []string{
 			"only its host config remains on disk",
-			"camp open " + name + " restores it from the remote",
+			"`camp open " + name + "` restores it from the remote",
 		})
 	} else {
-		ui.Say("Saved " + name + ". Only its host config remains on disk; camp open " + name + " restores it from the remote.")
+		ui.Say("Saved " + name + ". Only its host config remains on disk; `camp open " + name + "` restores it from the remote.")
 	}
 	return nil
 }

@@ -17,7 +17,8 @@ import (
 )
 
 func setupCmd() *cobra.Command {
-	return &cobra.Command{
+	var ifNeeded bool
+	c := &cobra.Command{
 		Use:   "setup",
 		Short: "Set your defaults: OS, configs, packages",
 		Long: `Walks through your defaults: checks what camp needs, picks the OS new projects
@@ -28,11 +29,16 @@ It runs by itself the first time you create or open a project.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !review.IsTerminal(os.Stdin.Fd()) {
-				return errors.New("camp setup needs a terminal")
+				return errors.New("`camp setup` needs a terminal")
+			}
+			if ifNeeded {
+				return firstRun(cmd.Context())
 			}
 			return runSetup(cmd.Context(), false)
 		},
 	}
+	c.Flags().BoolVar(&ifNeeded, "if-needed", false, "only if it has never run (what install.sh does)")
+	return c
 }
 
 // firstRun starts setup when it has never run (or been skipped) and camp
@@ -54,13 +60,13 @@ func runSetup(ctx context.Context, first bool) error {
 func runSetupOn(ctx context.Context, w *prompter, first bool) error {
 	sub := "Your defaults for every project. Enter takes [defaults]; Ctrl-D cancels."
 	if first {
-		sub = "First time here: set your defaults (a minute). Ctrl-D skips; run camp setup any time."
+		sub = "First time here: set your defaults (a minute). Ctrl-D skips; run `camp setup` any time."
 	}
 	w.title("🏕 ", "Set up camp", sub)
 	err := setupSteps(ctx, w)
 	if errors.Is(err, errCancelled) && first {
 		w.say("")
-		w.note("skipped; camp setup runs it any time")
+		w.note("skipped; `camp setup` runs it any time")
 		w.say("")
 		return project.SaveProfile(&project.Profile{Skipped: true})
 	}
@@ -82,16 +88,16 @@ func setupSteps(ctx context.Context, w *prompter) error {
 	for _, c := range cs {
 		switch {
 		case c.OK:
-			w.say("       %s %-13s %s", w.st.Green("✓"), c.Name, w.st.Dim(c.Detail))
+			w.say("       %s %-13s %s", w.st.Green("✓"), c.Name, w.st.Rich(c.Detail, review.DimCode))
 		case c.Need:
 			blocked = true
-			w.say("       %s %-13s %s", w.st.Red("✗"), c.Name, c.Detail)
+			w.say("       %s %-13s %s", w.st.Red("✗"), c.Name, w.st.Rich(c.Detail, review.Plain))
 		default:
-			w.say("       %s %-13s %s", w.st.Yellow("!"), c.Name, c.Detail)
+			w.say("       %s %-13s %s", w.st.Yellow("!"), c.Name, w.st.Rich(c.Detail, review.Plain))
 		}
 	}
 	if blocked {
-		return errors.New("fix the ✗ items above, then run camp setup again")
+		return errors.New("fix the ✗ items above, then run `camp setup` again")
 	}
 
 	prof, _ := project.LoadProfile()
@@ -106,7 +112,7 @@ func setupSteps(ctx context.Context, w *prompter) error {
 	if prof != nil && prof.OS != "" {
 		def = prof.OS
 	}
-	osKey, err := w.choose(2, "Default OS", "for new projects (yours: "+project.HostOS()+"); --os or camp os picks per project", opts, def)
+	osKey, err := w.choose(2, "Default OS", "for new projects (yours: "+project.HostOS()+"); `--os` or `camp os` picks per project", opts, def)
 	if err != nil {
 		return err
 	}
@@ -186,7 +192,7 @@ func setupSteps(ctx context.Context, w *prompter) error {
 		return err
 	}
 	w.say("")
-	w.ok("saved %s", w.st.Dim("(applies at each project's next camp open)"))
+	w.ok("saved %s", w.st.Dim("(applies the next time you open each project)"))
 	for _, bk := range backups {
 		w.note("previous version kept: %s", bk)
 	}
@@ -200,9 +206,9 @@ func setupSteps(ctx context.Context, w *prompter) error {
 var prebuild = flow.Prebuild
 
 // offerPrebuild builds the image every new project's dev container uses,
-// so the first camp open doesn't have to.
+// so the first `camp open` doesn't have to.
 func offerPrebuild(ctx context.Context, w *prompter) {
-	ok, err := w.t.Confirm("  Build your dev image now? (every project uses it; the first camp open does it otherwise)", true)
+	ok, err := w.t.Confirm("  Build your dev image now? (every project uses it; the first `camp open` does it otherwise)", true)
 	if err != nil || !ok {
 		return
 	}
@@ -220,7 +226,7 @@ func offerCompletion(w *prompter) {
 	}
 	ok, err := w.t.Confirm("  Install tab completion for "+shell+"?", true)
 	if err != nil || !ok {
-		w.note("camp completion install does it later")
+		w.note("`camp completion install` does it later")
 		return
 	}
 	path, hint, err := installCompletion(newRoot(), shell)

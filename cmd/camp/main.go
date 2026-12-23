@@ -33,7 +33,7 @@ func run() int {
 	} else if len(os.Args) < 2 || !strings.HasPrefix(os.Args[1], "_") {
 		autoUpdate(os.Args[1:])
 		if err := useEngine(); err != nil {
-			fmt.Fprintln(os.Stderr, "camp:", err)
+			printErr(err)
 			return 1
 		}
 		ssh := &sshmux.Manager{Base: sshmux.BaseCommand(hostgit.UserSSHCommand(ctx)), Notice: os.Stderr, Pause: term.Pause}
@@ -49,10 +49,15 @@ func run() int {
 		if errors.As(err, &code) {
 			return int(code)
 		}
-		fmt.Fprintln(os.Stderr, "camp:", err)
+		printErr(err)
 		return 1
 	}
 	return 0
+}
+
+// printErr shows an error with the commands it suggests in bold.
+func printErr(err error) {
+	fmt.Fprintln(os.Stderr, "camp:", review.StyleFor(os.Stderr).Rich(err.Error(), review.Plain))
 }
 
 // version is set at release build time (-ldflags "-X main.version=v1.2.3").
@@ -95,6 +100,7 @@ Start with camp new (or camp open <git-url>). camp setup sets your defaults.`,
 		comp.AddCommand(completionInstallCmd(root))
 	}
 	addCompletions(root)
+	boldHelp(root)
 	return root
 }
 

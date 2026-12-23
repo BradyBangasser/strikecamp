@@ -72,7 +72,7 @@ images and volumes are not.
 						fmt.Printf("      %s\n", why)
 					}
 				}
-				fmt.Printf("  %s\n", st.Dim("Save that work (camp open, then push or close), or camp clean --force to delete anyway."))
+				fmt.Printf("  %s\n", st.Rich("Save that work (`camp open`, then push or close), or `camp clean --force` to delete anyway.", review.DimCode))
 			}
 			return nil
 		},

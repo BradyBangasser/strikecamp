@@ -344,7 +344,7 @@ func TestMineEnv(t *testing.T) {
 
 // The templates' Containerfile runs as is, without an approval prompt.
 func TestRunTemplate(t *testing.T) {
-	for _, key := range []string{"go", "rust", "node", "python"} {
+	for _, key := range []string{"go", "rust", "zig", "node", "python"} {
 		t.Run(key, func(t *testing.T) {
 			f := &fixture{t: t, ctx: context.Background(), name: "t" + randHex(3)}
 			f.remote = filepath.Join(t.TempDir(), "remote.git")

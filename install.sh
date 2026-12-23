@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs camp for you (no sudo): downloads the latest release from GitHub,
 # checks its SHA-256 and puts it in ~/.local/bin, or <prefix>/bin with
-# --prefix. --source builds this checkout instead.
+# --prefix, then runs camp setup the first time. --source builds this
+# checkout instead.
 #
 #   curl -fsSL https://github.com/BradyBangasser/strikecamp/releases/latest/download/install.sh | sh
 #
@@ -16,6 +17,7 @@ usage() {
   echo "usage: install.sh [--prefix DIR] [--version vX.Y.Z] [--source] [--no-setup]"
   echo "  installs camp's latest release (or --version) to DIR/bin (default ~/.local/bin)"
   echo "  --source builds the checkout install.sh is in, with Go, instead"
+  echo "  camp setup runs at the end the first time, unless --no-setup"
   echo "  camp uninstall removes it"
 }
 
@@ -92,7 +94,7 @@ build() {
 # Everything runs from main, called on the last line, so a download of this
 # script that was cut short does nothing.
 main() {
-  prefix="$HOME/.local" setup=ask version=latest source=no
+  prefix="$HOME/.local" setup=yes version=latest source=no
   while [ $# -gt 0 ]; do
     case "$1" in
       --prefix) prefix=${2:?--prefix needs a folder}; shift 2 ;;
@@ -107,8 +109,8 @@ main() {
   done
   case "$prefix" in /*) ;; *) prefix="$PWD/$prefix" ;; esac
 
-  if [ -t 1 ]; then b=$(printf '\033[1m'); g=$(printf '\033[32m'); y=$(printf '\033[33m'); r=$(printf '\033[31m'); n=$(printf '\033[0m')
-  else b='' g='' y='' r='' n=''; fi
+  if [ -t 1 ]; then b=$(printf '\033[1m'); c=$(printf '\033[1;36m'); g=$(printf '\033[32m'); y=$(printf '\033[33m'); r=$(printf '\033[31m'); n=$(printf '\033[0m')
+  else b='' c='' g='' y='' r='' n=''; fi
 
   printf '\n  ⛺  %sInstalling camp%s\n\n' "$b" "$n"
   case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) die "camp runs on Linux, macOS and WSL2" ;; esac
@@ -133,12 +135,14 @@ main() {
        printf '      export PATH="%s/bin:$PATH"\n' "$prefix" ;;
   esac
 
-  printf '\n  %sNext:%s camp setup sets your defaults and offers tab completion.\n' "$b" "$n"
-  printf '  camp uninstall removes camp again.\n\n'
-  if [ "$setup" = ask ] && [ -t 0 ] && [ -t 1 ]; then
-    printf '  Run camp setup now? [Y/n] '
-    read -r a || a=n
-    case "$a" in ""|y|Y|yes) exec "$prefix/bin/camp" setup ;; esac
+  printf '\n  %scamp uninstall%s removes camp again.\n' "$c" "$n"
+  # Setup runs right away the first time. Piped from curl, stdin is this
+  # script, so setup reads the terminal itself.
+  if [ "$setup" = yes ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+    "$prefix/bin/camp" setup --if-needed </dev/tty ||
+      warn "setup didn't finish; ${c}camp setup${n} runs it again"
+  else
+    printf '  %scamp setup%s changes your defaults; %scamp new%s starts a project.\n\n' "$c" "$n" "$c" "$n"
   fi
 }
 

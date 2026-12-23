@@ -1,83 +1,74 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/spf13/cobra"
 
+	"strikecamp/internal/flow"
 	"strikecamp/internal/host/project"
+	"strikecamp/internal/host/review"
 )
 
 func toolsCmd() *cobra.Command {
-	var remove bool
+	var remove, list bool
 	c := &cobra.Command{
-		Use:   "tools <name> [language...]",
-		Short: "Show or set up a project's languages: tools, VS Code extensions, registry",
-		Long: "With only a name, lists the project's languages. With languages (" + project.KitKeys() + "),\n" +
-			"sets them up: their toolchain and language server in the project's image,\n" +
-			"their extensions in VS Code, their registry on the allowlist. They apply\n" +
-			"at the next camp open. --remove takes languages away (the allowlist stays;\n" +
+		Use:   "tools <name> [tool...]",
+		Short: "Pick a project's or sandbox's languages, tools and AI agents",
+		Long: "With only a name, shows a list to pick from: languages, command-line tools, AI\n" +
+			"agents, or any package you type. Or name them: languages (" + project.KitKeys() + "),\n" +
+			"agents (claude, copilot), tools and packages.\n\n" +
+			"A language brings its toolchain, language server, VS Code extensions and its\n" +
+			"registry on the allowlist; an agent the domains it talks to.\n\n" +
+			"A project gets them in its image at the next camp open. A sandbox that's open\n" +
+			"gets them right away. --remove takes tools off a project (the allowlist stays;\n" +
 			"camp allow --remove changes it).",
-		Args: cobra.MinimumNArgs(1),
+		Example: "  camp tools myapp\n  camp tools myapp go claude\n  camp tools myapp --remove go",
+		Args:    cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			p, err := project.Load(args[0])
 			if err != nil {
 				return err
 			}
-			if err := p.NotSandbox(); err != nil {
+			names := args[1:]
+			switch {
+			case remove && p.Sandbox:
+				return errors.New("a sandbox keeps what's installed in it; remove packages inside it")
+			case remove && len(names) == 0:
+				return errors.New("--remove needs the tools to take away")
+			case remove:
+				if err := p.RemoveTools(names); err != nil {
+					return err
+				}
+				term.Info("done; the next `camp open " + p.Name + "` uses an image without them")
+				return nil
+			case len(names) > 0:
+				return flow.AddTools(cmd.Context(), p.Name, names, term)
+			case !list && term.Interactive():
+				err := flow.SetTools(cmd.Context(), p.Name, term)
+				if errors.Is(err, review.ErrCancelled) {
+					return errCancelled
+				}
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if len(args) == 1 {
-				if len(p.Kits) == 0 {
-					fmt.Fprintf(out, "%s has no languages set up (available: %s)\n", p.Name, project.KitKeys())
-					return nil
-				}
-				for _, k := range p.Kits {
-					kit, _ := project.FindKit(k)
-					fmt.Fprintf(out, "%-8s %s; VS Code: %s\n", k, kit.Label, strings.Join(kit.Extensions, ", "))
-				}
-				return nil
+			if len(p.ToolNames()) == 0 {
+				fmt.Fprintf(out, "%s has no tools set up\n", p.Name)
 			}
-			kits := slices.Clone(p.Kits)
-			var allow []string
-			for _, k := range args[1:] {
-				if _, ok := project.FindKit(k); !ok {
-					return fmt.Errorf("unknown language %q (languages: %s)", k, project.KitKeys())
+			for _, n := range p.ToolNames() {
+				label := "package"
+				if k, ok := project.FindKit(n); ok {
+					label = k.Label
+				} else if t, ok := project.FindTool(n); ok {
+					label = t.Label
 				}
-				switch {
-				case remove:
-					kits = slices.DeleteFunc(kits, func(x string) bool { return x == k })
-				case !slices.Contains(kits, k):
-					kits = append(kits, k)
-					allow = append(allow, k)
-				}
-				p.DeclinedPresets = slices.DeleteFunc(p.DeclinedPresets, func(x string) bool { return x == k })
-			}
-			if len(allow) > 0 {
-				domains, err := project.ExpandAllow(allow)
-				if err != nil {
-					return err
-				}
-				for _, d := range domains {
-					if !slices.Contains(p.Allowlist, d) {
-						p.Allowlist = append(p.Allowlist, d)
-					}
-				}
-			}
-			if err := p.SetKits(kits); err != nil {
-				return err
-			}
-			if len(kits) == 0 {
-				fmt.Fprintf(out, "%s has no languages set up; the next camp open uses the image without them\n", p.Name)
-			} else {
-				fmt.Fprintf(out, "%s: %s (applies at the next camp open)\n", p.Name, strings.Join(kits, ", "))
+				fmt.Fprintf(out, "%-10s %s\n", n, label)
 			}
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&remove, "remove", false, "take the languages away")
+	c.Flags().BoolVar(&remove, "remove", false, "take the tools away")
+	c.Flags().BoolVar(&list, "list", false, "only list what's set up")
 	return c
 }

@@ -51,7 +51,7 @@ Flags fill in or skip prompts; with --remote or --create nothing is asked.`,
 			}
 			if o.Remote == "" && !(g.create && o.Name != "") {
 				if !review.IsTerminal(os.Stdin.Fd()) {
-					return errors.New("camp new needs a remote URL when it can't prompt (camp new <git-url>)")
+					return errors.New("`camp new` needs a remote URL when it can't prompt (`camp new <git-url>`)")
 				}
 				if err := firstRun(ctx); err != nil {
 					return err
@@ -124,7 +124,7 @@ var createRemote = gh.Create
 func create(ctx context.Context, o project.NewOptions, g ghOptions) (*project.Project, error) {
 	if g.create {
 		if o.Name == "" {
-			return nil, errors.New("--create needs a project name (camp new <name> --create)")
+			return nil, errors.New("--create needs a project name (`camp new <name> --create`)")
 		}
 		if project.Exists(o.Name) {
 			return nil, fmt.Errorf("a camp named %s already exists", o.Name)
@@ -145,7 +145,7 @@ func create(ctx context.Context, o project.NewOptions, g ghOptions) (*project.Pr
 		o.Remote = url
 		p, err := create(ctx, o, ghOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("%w\n(the GitHub repo %s was created; reuse it with camp new %s)", err, url, url)
+			return nil, fmt.Errorf("%w\n(the GitHub repo %s was created; reuse it with `camp new %s`)", err, url, url)
 		}
 		return p, nil
 	}

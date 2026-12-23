@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"strikecamp/internal/host/templates"
 )
 
 func TestWantedPackages(t *testing.T) {
@@ -43,15 +45,42 @@ func TestWantedPackages(t *testing.T) {
 }
 
 func TestBuildSpecs(t *testing.T) {
-	specs, rel := buildSpecs([]string{"apt:vim", "starship", "tmux"})
-	if !rel || len(specs) != 3 || specs[0] != "apt:vim" || specs[2] != "tmux" {
-		t.Fatalf("%v %v", specs, rel)
+	specs, hosts := buildSpecs([]string{"apt:vim", "starship", "tmux"})
+	if !slices.Contains(hosts, "github.com") || len(specs) != 3 || specs[0] != "apt:vim" || specs[2] != "tmux" {
+		t.Fatalf("%v %v", specs, hosts)
 	}
 	if !strings.HasPrefix(specs[1], "bin:starship=https://github.com/starship/starship/releases/download/v1.28.1/") ||
 		strings.Count(specs[1], "=") != 2 || len(specs[1][strings.LastIndex(specs[1], "=")+1:]) != 64 {
 		t.Errorf("release spec %q", specs[1])
 	}
-	if _, rel := buildSpecs([]string{"tmux"}); rel {
+	if _, hosts := buildSpecs([]string{"tmux"}); len(hosts) != 0 {
 		t.Error("release hosts for distro packages only")
+	}
+}
+
+// The Zig template installs the same Zig as camp tools.
+func TestZigTemplateMatchesRelease(t *testing.T) {
+	zig, err := templates.Find("zig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := releases["zig"]
+	for _, want := range []string{"v=" + r.Version + " ", r.SHA256["amd64"], r.SHA256["arm64"], r.Hosts[0]} {
+		if !strings.Contains(zig.Setup, want) {
+			t.Errorf("template lacks %s", want)
+		}
+	}
+	if releases["zls"].Version != r.Version {
+		t.Error("zls must match Zig's version")
+	}
+}
+
+func TestReleasesArePinned(t *testing.T) {
+	for name, r := range releases {
+		for _, arch := range []string{"amd64", "arm64"} {
+			if !strings.HasPrefix(r.URL[arch], "https://"+r.Hosts[0]+"/") || !strings.Contains(r.URL[arch], r.Version) || len(r.SHA256[arch]) != 64 {
+				t.Errorf("%s %s: %q %q", name, arch, r.URL[arch], r.SHA256[arch])
+			}
+		}
 	}
 }

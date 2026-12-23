@@ -21,6 +21,7 @@ import (
 	"strikecamp/internal/config"
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
+	"strikecamp/internal/host/review"
 	"strikecamp/internal/sanitize"
 	"strikecamp/internal/validate"
 )
@@ -56,10 +57,10 @@ func newRunner(name string, out io.Writer) (*runner, error) {
 		return nil, err
 	}
 	if s.p.IsClosed() {
-		return nil, fmt.Errorf("%s is closed; run camp open %s first", name, name)
+		return nil, fmt.Errorf("%s is closed; run `camp open %s` first", name, name)
 	}
 	if !podman.Supported("build") {
-		return nil, fmt.Errorf("camp run needs Podman or Docker: building is %w", podman.ErrUnsupported)
+		return nil, fmt.Errorf("`camp run` needs Podman or Docker: building is %w", podman.ErrUnsupported)
 	}
 	if out == nil {
 		out = io.Discard
@@ -68,7 +69,7 @@ func newRunner(name string, out io.Writer) (*runner, error) {
 }
 
 func (r *runner) say(format string, a ...any) {
-	fmt.Fprintln(r.out, "camp: "+sanitize.String(fmt.Sprintf(format, a...)))
+	fmt.Fprintln(r.out, review.Style{}.Rich("camp: "+sanitize.String(fmt.Sprintf(format, a...)), review.Plain))
 }
 
 // appName is the container camp run follows.
@@ -112,7 +113,7 @@ func (r *runner) sync(ctx context.Context) error {
 	if pid, err := podman.Pid(ctx, p.ShellName(), p.Name); err != nil && !errors.Is(err, podman.ErrNotFound) {
 		return err
 	} else if pid == 0 {
-		return fmt.Errorf("%s isn't open; run camp open %s first", p.Name, p.Name)
+		return fmt.Errorf("%s isn't open; run `camp open %s` first", p.Name, p.Name)
 	}
 	y, err := openSync(p.SyncDir())
 	if err != nil {
@@ -167,7 +168,7 @@ func (r *runner) plan(ctx context.Context, ui UI) (*config.Plan, error) {
 			if old == nil {
 				what = "is new"
 			}
-			return nil, fmt.Errorf("the run config (%s) %s and needs a look: type camp run %s in a terminal on your computer", plan.Source, what, r.s.p.Name)
+			return nil, fmt.Errorf("the run config (%s) %s and needs a look: type `camp run %s` in a terminal on your computer", plan.Source, what, r.s.p.Name)
 		}
 		if ok, err := r.rs.review(ui, "Run config for "+r.s.p.Name+" (from its working files)", "Build and run it this way?", old, plan); err != nil {
 			return nil, err
@@ -304,7 +305,7 @@ func Run(ctx context.Context, name string, o RunOptions) (int, error) {
 	release := func() { once.Do(unlock) }
 	defer release()
 	if on, _ := r.running(ctx); on != "" {
-		return 1, errors.New("already running; camp stop stops it")
+		return 1, errors.New("already running; `camp stop` stops it")
 	}
 	if err := r.sync(ctx); err != nil {
 		return 1, err
@@ -520,7 +521,7 @@ func (r *runner) live(ctx context.Context, plan *config.Plan, app string) {
 			return
 		}
 		if p, err := config.LoadRun(r.files, r.s.p.Name); err != nil || !config.Equal(p, &r.rs.approved().Plan) {
-			r.say("live: the run config changed; stop this and run camp run again")
+			r.say("live: the run config changed; stop this and run `camp run` again")
 		}
 		in := func(files []string) (rel, all []string) {
 			for _, f := range files {

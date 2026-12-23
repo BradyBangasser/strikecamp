@@ -246,7 +246,7 @@ skips the step.
 ## VS Code in the browser (`camp code`)
 
 If your VS Code settings are on the dotfiles list (the vscode bundle in
-`camp setup`), the personal layer also gets Microsoft's VS Code CLI and
+`camp setup`), or you ask for it with `camp code` or `camp sandbox --code`, the personal layer also gets Microsoft's VS Code CLI and
 the matching web server, version 1.151.1, both pinned by SHA-256. `camp
 open` then starts a sidecar container, `camp-<name>_code`, from the
 project's dev image, running `code serve-web` on the project's volume

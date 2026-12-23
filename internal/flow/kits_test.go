@@ -14,7 +14,7 @@ func TestKitCatalog(t *testing.T) {
 			t.Errorf("kit %s has no preset (its registry and repo markers)", k.Key)
 		}
 		for _, p := range k.Packages {
-			if !pkgRE.MatchString(p) {
+			if !project.ValidPackage(p) {
 				t.Errorf("kit %s: bad package spec %q", k.Key, p)
 			}
 		}
@@ -25,15 +25,15 @@ func TestKitCatalog(t *testing.T) {
 		}
 	}
 	for _, p := range vscodeDeps {
-		if !pkgRE.MatchString(p) {
+		if !project.ValidPackage(p) {
 			t.Errorf("bad VS Code dependency spec %q", p)
 		}
 	}
-	specs := kitSpecs([]string{"rust", "go", "rust", "nope"})
-	if !slices.Contains(specs, "dnf:rust-analyzer") || !slices.Contains(specs, "apt:golang-go") || !slices.IsSorted(specs) {
+	specs := project.ToolSpecs([]string{"rust", "go", "rust", "fd"})
+	if !slices.Contains(specs, "dnf:rust-analyzer") || !slices.Contains(specs, "apt:golang-go") || !slices.Contains(specs, "dnf:fd-find") || !slices.IsSorted(specs) {
 		t.Errorf("kit specs: %v", specs)
 	}
-	if len(kitSpecs(nil)) != 0 {
+	if len(project.ToolSpecs(nil)) != 0 {
 		t.Error("no kits, but specs")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"strikecamp/internal/flow"
+	"strikecamp/internal/host/review"
 )
 
 func packagesCmd() *cobra.Command {
@@ -25,7 +26,7 @@ func packagesCmd() *cobra.Command {
 			path := flow.PackagesPath(cfg)
 			b, err := os.ReadFile(path)
 			if os.IsNotExist(err) {
-				fmt.Printf("%s doesn't exist yet; camp writes it at the next camp open\n", path)
+				fmt.Println(term.Style().Rich(path+" doesn't exist yet; camp writes it at the next `camp open`", review.Plain))
 				return nil
 			}
 			if err != nil {
@@ -54,7 +55,7 @@ func packagesCmd() *cobra.Command {
 			}
 			fmt.Printf("  %s added %d %s to %s:\n     %s\n", st.Green("✓"), len(added), plural(len(added), "package", "packages"), path,
 				strings.Join(added, " "))
-			fmt.Printf("     %s\n", st.Dim("They're built into the package layer at the next camp open on a Fedora image; remove any you don't need."))
+			fmt.Printf("     %s\n", st.Rich("They're built into the package layer at the next `camp open` on a Fedora image; remove any you don't need.", review.DimCode))
 			return nil
 		},
 	})

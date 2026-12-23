@@ -52,7 +52,7 @@ func addCompletions(root *cobra.Command) {
 	}
 	for _, c := range root.Commands() {
 		switch c.Name() {
-		case "open", "browse", "netlog":
+		case "open", "browse", "netlog", "code":
 			c.ValidArgsFunction = anyKind
 		case "sandbox":
 			c.ValidArgsFunction = sandboxes
@@ -69,9 +69,12 @@ func addCompletions(root *cobra.Command) {
 				for _, k := range project.Kits {
 					out = append(out, k.Key+"\t"+k.Label)
 				}
+				for _, t := range project.Tools {
+					out = append(out, t.Key+"\t"+t.Label)
+				}
 				return out, cobra.ShellCompDirectiveNoFileComp
 			})
-		case "push", "close", "discard", "done", "code", "run", "stop":
+		case "push", "close", "discard", "done", "run", "stop":
 			c.ValidArgsFunction = projects
 		case "os":
 			c.ValidArgsFunction = func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
@@ -97,11 +100,14 @@ func addCompletions(root *cobra.Command) {
 		case "tools":
 			c.ValidArgsFunction = func(cmd *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
 				if len(args) == 0 {
-					return projects(cmd, args, s)
+					return anyKind(cmd, args, s)
 				}
 				var out []string
 				for _, k := range project.Kits {
 					out = append(out, k.Key+"\t"+k.Label)
+				}
+				for _, t := range project.Tools {
+					out = append(out, t.Key+"\t"+t.Label)
 				}
 				return out, cobra.ShellCompDirectiveNoFileComp
 			}
@@ -146,7 +152,7 @@ func completionTarget(shell string) (string, error) {
 	case "fish":
 		return filepath.Join(cfg, "fish", "completions", "camp.fish"), nil
 	}
-	return "", fmt.Errorf("can't install completion for %q; pick --shell bash, zsh or fish (or use camp completion <shell>)", shell)
+	return "", fmt.Errorf("can't install completion for %q; pick --shell bash, zsh or fish (or use `camp completion <shell>`)", shell)
 }
 
 // installCompletion writes the script for shell and returns its path and
