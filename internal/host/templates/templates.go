@@ -61,7 +61,10 @@ CMD ["app"]
 			"go.mod":  "module {{.Name}}\n",
 			"main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Hello from {{.Name}}!\")\n}\n",
 		}},
-	{Key: "zig", Run: `COPY . .
+	{Key: "zig", Run: `# Zig compiles its own build system the first time; this makes that take
+# seconds, not minutes. It doesn't change how your program is built.
+ENV ZIG_DEBUG_CMD=1
+COPY . .
 RUN --mount=type=cache,target=/root/.cache/zig --mount=type=cache,target=/app/.zig-cache \
     zig build && cp zig-out/bin/* /usr/local/bin/app
 CMD ["app"]

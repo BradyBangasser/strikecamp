@@ -166,3 +166,19 @@ func TestSandboxCode(t *testing.T) {
 		}
 	}
 }
+
+// Tools from their own releases work on a distro that doesn't package them.
+func TestSandboxReleases(t *testing.T) {
+	ctx, name := context.Background(), "t"+randHex(3)
+	if _, err := flow.Sandbox(ctx, flow.SandboxOptions{Name: name, OS: "ubuntu", Tools: []string{"zig", "copilot"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Load(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { deleteProject(ctx, p) })
+	if o, err := podman.Run(ctx, "exec", p.ShellName(), "sh", "-c", "zig version && zls --version && copilot --version"); err != nil || strings.Count(o, "0.17.1") != 2 {
+		t.Errorf("%v %s", err, o)
+	}
+}

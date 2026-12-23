@@ -43,6 +43,11 @@ remote's first commit, authored by you:
 | node | nodejs, npm | 3000 |
 | python | python3, pip, venv | 8000 |
 
+Zig compiles its own build system on the first `zig build` in a new dev
+container, which takes minutes (later ones about a second). `ZIG_DEBUG_CMD=1
+zig build` that first time takes seconds instead; the template's `camp run`
+build does that.
+
 Each but blank also has a `Containerfile` at the top, for `camp run`
 (`docs/run.md`); the ports are its. The rest of this section is about the
 dev container when it's the repo's (`camp env <name> repo`).
