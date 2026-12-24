@@ -275,7 +275,12 @@ open windows on your machine.
 
 Limits: VS Code's terminal runs in the sidecar, not the dev container
 (same image and files, but its own processes and proxy). Extensions you
-install live in the sidecar until close. The server is about 600 MB in
+install in the window live in the sidecar until close; when you leave the
+shell, camp lists the new ones and asks at the host terminal whether to
+install them again next time (`extensions` in the project's config; only
+the IDs are kept, checked as `publisher.name`, and the next sidecar
+installs them through its proxy). `camp ext <name>` lists them;
+`camp ext <name> add|rm <id>` changes the list. Sandboxes ask too. The server is about 600 MB in
 the layer. `STRIKECAMP_VSCODE=off` turns it off.
 
 ## How the personal layer is built

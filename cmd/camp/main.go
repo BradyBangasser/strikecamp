@@ -87,7 +87,7 @@ Start with camp new (or camp open <git-url>). camp setup sets your defaults.`,
 		}
 	}
 	add("projects", newCmd(), openCmd(), sandboxCmd(), runCmd(), stopCmd(), pushCmd(), closeCmd(), discardCmd(), doneCmd(), cleanCmd(), uninstallCmd())
-	add("settings", setupCmd(), loginCmd(), logoutCmd(), engineCmd(), envCmd(), osCmd(), allowCmd(), toolsCmd(), packagesCmd())
+	add("settings", setupCmd(), loginCmd(), logoutCmd(), engineCmd(), envCmd(), osCmd(), extCmd(), allowCmd(), toolsCmd(), packagesCmd())
 	add("tools", codeCmd(), browseCmd(), netlogCmd(), updateCmd())
 	root.AddCommand(stagingServeCmd(), proxyServeCmd(), aiServeCmd(), aiLoginCmd(), relayServeCmd(), netRelayServeCmd(), ptyCmd(), innerSyncCmd(), innerAgentCmd(), updateBGCmd())
 	root.SetHelpCommandGroupID("tools")

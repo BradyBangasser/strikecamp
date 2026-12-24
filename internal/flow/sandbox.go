@@ -118,6 +118,7 @@ func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 		if choice == boxDelete {
 			return o.Name, s.deleteSandbox(bg, ui)
 		}
+		s.offerExtensions(ctx, ui)
 		if choice == boxSave {
 			break
 		}

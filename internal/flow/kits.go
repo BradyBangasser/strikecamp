@@ -13,6 +13,7 @@ import (
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
+	"strikecamp/internal/validate"
 )
 
 // suggestKits looks at the files at the root of the commit being opened
@@ -101,6 +102,11 @@ func (s *session) codeExtensions() []string {
 					out = append(out, e)
 				}
 			}
+		}
+	}
+	for _, e := range s.p.Extensions {
+		if validate.ExtensionID(e) == nil && !slices.Contains(out, e) {
+			out = append(out, e)
 		}
 	}
 	return out

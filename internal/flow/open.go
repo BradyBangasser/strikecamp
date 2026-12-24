@@ -160,6 +160,7 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 	}
 
 	header(ui, "⛺", "Leaving "+p.Name)
+	s.offerExtensions(ctx, ui)
 	switch choice, err := leaveChoice(ui, p.Name); {
 	case err != nil:
 		return err

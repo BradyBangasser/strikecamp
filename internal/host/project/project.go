@@ -55,6 +55,9 @@ type Project struct {
 	// Kits are the languages set up in the project: tools in its image,
 	// extensions in VS Code (project/kits.go).
 	Kits []string `json:"kits,omitempty"`
+	// Extensions are VS Code extensions you chose to keep after installing
+	// them in the window (IDs only; flow/extensions.go).
+	Extensions []string `json:"extensions,omitempty"`
 	// Env is whose dev container the project uses: EnvMine (your OS and
 	// packages; new projects) or "" (the repo's devcontainer.json, as in
 	// projects from before camp run).
