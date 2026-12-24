@@ -1,0 +1,11 @@
+{
+  "label": "Ruby: bundler, a script",
+  "presets": ["ruby"],
+  "packages": {
+    "dnf": ["ruby", "rubygem-bundler"],
+    "apt": ["ruby", "bundler"],
+    "pacman": ["ruby", "ruby-bundler"]
+  },
+  "init": "bundle init",
+  "files": ["main.rb", ".gitignore"]
+}

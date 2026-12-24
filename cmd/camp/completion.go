@@ -114,8 +114,9 @@ func addCompletions(root *cobra.Command) {
 		case "new":
 			c.ValidArgsFunction = none
 			c.RegisterFlagCompletionFunc("template", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+				templates.Register(templates.Cached())
 				var out []string
-				for _, t := range templates.List {
+				for _, t := range templates.All() {
 					out = append(out, t.Key+"\t"+t.Label)
 				}
 				return out, cobra.ShellCompDirectiveNoFileComp

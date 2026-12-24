@@ -1,11 +1,16 @@
 package project
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
+
+	"strikecamp/internal/validate"
 )
 
 // SandboxOptions are the inputs to NewSandbox.
@@ -20,7 +25,7 @@ type SandboxOptions struct {
 }
 
 // sandboxWords are camp sandbox's subcommands, so not names.
-var sandboxWords = []string{"list", "rm"}
+var sandboxWords = []string{"list", "rm", "attach"}
 
 // NotSandbox is an error if p is a sandbox, for commands about a repo.
 func (p *Project) NotSandbox() error {
@@ -83,4 +88,54 @@ func NewSandbox(o SandboxOptions) (*Project, error) {
 		}
 		return p, nil
 	}
+}
+
+// Promote turns a sandbox into a project that pushes to remote, which must
+// be empty. files are the sandbox's working files, copied out by camp, and
+// become the first commit; the push destination is fixed here, as at `camp
+// new`. The sandbox's container is replaced at the next open; its /work
+// volume stays. On failure nothing changes.
+func (p *Project) Promote(ctx context.Context, remote, branch string, files map[string]string) error {
+	if !p.Sandbox {
+		return fmt.Errorf("%s is a project already, pushing to %s", p.Name, p.Remote)
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	if err := validate.Branch(branch); err != nil {
+		return err
+	}
+	if err := validate.RemoteURL(remote); err != nil {
+		return err
+	}
+	tok := make([]byte, 32)
+	if _, err := rand.Read(tok); err != nil {
+		return err
+	}
+	old := *p
+	undo := func() {
+		p.RemoveBare()
+		os.Remove(p.tokenFile())
+		*p = old
+	}
+	p.Remote, p.Branch, p.Sandbox, p.Adopt, p.AdoptPending, p.Template = remote, branch, false, true, true, ""
+	p.adoptFiles = files
+	if err := os.WriteFile(p.tokenFile(), []byte(hex.EncodeToString(tok)), 0o600); err != nil {
+		undo()
+		return err
+	}
+	if err := p.EnsureBare(ctx); err != nil {
+		undo()
+		return err
+	}
+	if p.InitCommit == "" {
+		undo()
+		return fmt.Errorf("%s already has commits; attach needs an empty repo (`camp new %s` makes a project from it)", remote, remote)
+	}
+	p.adoptFiles = nil
+	if err := p.Save(); err != nil {
+		undo()
+		return err
+	}
+	return nil
 }

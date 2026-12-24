@@ -93,7 +93,7 @@ func (w *wizard) run(ctx context.Context, pre project.NewOptions, g ghOptions) (
 
 	if info.Branches == 0 {
 		var opts []option
-		for _, t := range templates.List {
+		for _, t := range templates.All() {
 			opts = append(opts, option{t.Key, t.Label})
 		}
 		def := o.Template

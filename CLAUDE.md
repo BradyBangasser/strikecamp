@@ -186,7 +186,7 @@ sees Cargo.toml, go.mod… ; catalogs in `internal/host/project/kits.go` and
 after the repo or `--name`), `camp open|push|close|done <name>`,
 `camp run <name> [--live] [-- cmd]` (build and run the working files in their
 own container; just `camp run` in the dev container), `camp stop <name>`,
-`camp sandbox [name] [--tools go,ripgrep] [--code] [--ai claude] [--rm]`, `camp sandbox list|rm` (a
+`camp sandbox [name] [--tools go,ripgrep] [--code] [--ai claude] [--rm]`, `camp sandbox list|rm|attach <name> <git-url>|--create` (a
 container with no repo to play in; saved or deleted at the end;
 `internal/flow/sandbox.go`),
 `camp update [--check] [--auto on|off]` (latest GitHub release; release builds
@@ -202,7 +202,9 @@ in `internal/host/project/os.go`; default: the host's distro);
 `camp packages import` adds what you `dnf install`ed on the host.
 `camp allow <name> rust` takes presets (`internal/host/project/presets.go`);
 `camp open` offers them when it sees Cargo.toml, go.mod, package.json….
-Templates: blank, rust, go, zig, node, python (`internal/host/templates`).
+Templates: blank, rust, go, zig, node, python (`internal/host/templates`), plus
+fetched ones from the repo's `templates/` folder (`templates/README.md`; data only, no setup shell;
+an `init` command like `zig init` is offered once in the dev container).
 
 ## Build and test
 

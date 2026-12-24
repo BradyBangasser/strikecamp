@@ -10,8 +10,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"strikecamp/internal/flow"
+	"strikecamp/internal/host/gh"
 	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
+	"strikecamp/internal/validate"
 )
 
 func sandboxCmd() *cobra.Command {
@@ -32,6 +34,7 @@ container stays, stopped, with what you installed) or delete it completely.
   camp sandbox --ai claude           logged in (after camp login claude)
   camp sandbox --rm                  delete it at the end without asking
   camp sandbox list | rm <name>
+  camp sandbox attach <name> <git-url> | --create   give it a remote: it becomes a project
 
 --tools takes languages (` + project.KitKeys() + `), AI
 agents (claude, copilot) and any package name, and skips the picker (--tools ""
@@ -59,7 +62,7 @@ camp allow <name> later, adds more.`,
 	c.Flags().StringSliceVar(&o.Allow, "allow", nil, "more domains or presets it may reach (repeatable; presets: "+project.PresetKeys()+")")
 	c.Flags().IntSliceVar(&o.Ports, "port", nil, "container port to publish on 127.0.0.1 (repeatable)")
 	c.Flags().BoolVar(&o.Remove, "rm", false, "delete it when you leave, without asking")
-	c.AddCommand(sandboxListCmd(), sandboxRmCmd())
+	c.AddCommand(sandboxListCmd(), sandboxRmCmd(), sandboxAttachCmd())
 	return c
 }
 
@@ -131,5 +134,70 @@ func sandboxRmCmd() *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&yes, "yes", false, "don't ask")
+	return c
+}
+
+func sandboxAttachCmd() *cobra.Command {
+	var g ghOptions
+	var branch string
+	c := &cobra.Command{
+		Use:   "attach <name> [git-url]",
+		Short: "Give a sandbox a remote, which makes it a project",
+		Long: `Turns a sandbox into a project that pushes to an empty git repo (a URL, or
+--create for a new private GitHub repo made with gh). The push destination is
+fixed here, as with camp new. The files in /work/repo become its first commit,
+copied out the same careful way camp run copies them (never .git); you review
+it before anything is pushed. Open it with camp open afterwards: /work stays
+and becomes a clone, while the container itself is replaced, so what you
+installed outside /work is gone (camp tools and your packages are reinstalled).`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, name := cmd.Context(), args[0]
+			if !review.IsTerminal(os.Stdin.Fd()) {
+				return errors.New("`camp sandbox attach` needs a terminal")
+			}
+			var remote string
+			switch {
+			case len(args) == 2 && g.create:
+				return errors.New("--create makes a new GitHub repo; don't also give a remote URL")
+			case len(args) == 2:
+				remote = args[1]
+			case !g.create:
+				return errors.New("give a git URL, or --create for a new GitHub repo")
+			}
+			if remote != "" && !validate.IsRemoteURL(remote) {
+				return fmt.Errorf("%q isn't a git URL", remote)
+			}
+			if remote == "" {
+				// Before the repo is made, so a sandbox that can't be attached
+				// doesn't leave one behind.
+				if sb, err := project.Load(name); err != nil {
+					return err
+				} else if !sb.Sandbox {
+					return fmt.Errorf("%s is a project already", name)
+				}
+				stop := term.Spin("  ", "creating a GitHub repo "+name+" with gh")
+				url, err := createRemote(ctx, gh.CreateOptions{Name: name, Owner: g.owner, Public: g.public, Description: "Created with camp"})
+				stop()
+				if err != nil {
+					return err
+				}
+				remote = url
+			}
+			p, err := flow.AttachSandbox(ctx, name, flow.AttachOptions{Remote: remote, Branch: branch, UI: term})
+			if errors.Is(err, review.ErrCancelled) {
+				return errCancelled
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Println(term.Style().Rich("  "+p.Name+" is a project now, pushing to "+p.Remote+"; `camp open "+p.Name+"` continues it", review.Plain))
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&g.create, "create", false, "create the remote on GitHub with gh (private unless --public)")
+	c.Flags().BoolVar(&g.public, "public", false, "with --create: make the GitHub repo public")
+	c.Flags().StringVar(&g.owner, "owner", "", "with --create: the GitHub user or org (default: you)")
+	c.Flags().StringVar(&branch, "branch", "", "the branch (default main)")
 	return c
 }

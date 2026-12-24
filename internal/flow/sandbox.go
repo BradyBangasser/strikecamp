@@ -4,13 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 
 	"strikecamp/internal/config"
+	"strikecamp/internal/host/hostgit"
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
+	"strikecamp/internal/sanitize"
+	"strikecamp/internal/validate"
 )
 
 // A sandbox is a container to play in: your OS, packages and configs, sudo,
@@ -268,6 +274,15 @@ func (s *session) createSandbox(ctx context.Context, ui UI) error {
 		if err := startPorts(ctx, p, p.ShellName(), create); err != nil {
 			return err
 		}
+		return s.prepareBox(ctx, u)
+	})
+}
+
+// prepareBox does what a new sandbox container needs as root (the shell
+// user's home and sudo, /work and the workspace, the package mirror) in one
+// exec: each exec costs a round trip through the container engine.
+func (s *session) prepareBox(ctx context.Context, u *project.HostUser) error {
+	if !podman.Supported("sudo") { // Apptainer: no root to do it as
 		if err := s.setupUser(ctx, u); err != nil {
 			return err
 		}
@@ -275,12 +290,21 @@ func (s *session) createSandbox(ctx context.Context, ui UI) error {
 			return err
 		}
 		args := append([]string{"exec"}, s.execUser()...)
-		if _, err := podman.Run(ctx, append(args, p.ShellName(), "mkdir", "-p", config.Workspace)...); err != nil {
+		if _, err := podman.Run(ctx, append(args, s.p.ShellName(), "mkdir", "-p", config.Workspace)...); err != nil {
 			return err
 		}
-		_, err := podman.Run(ctx, "exec", "--user", "0", p.ShellName(), "sh", "-c", mirrorScript)
+		_, err := podman.Run(ctx, "exec", "--user", "0", s.p.ShellName(), "sh", "-c", mirrorScript)
 		return err
-	})
+	}
+	var b strings.Builder
+	b.WriteString(userScript(u) + "\n")
+	b.WriteString("mkdir -p " + config.Workspace + "\n")
+	if owner := s.workOwner(); owner != "" {
+		b.WriteString("chown " + owner + " /work " + config.Workspace + "\n")
+	}
+	b.WriteString(mirrorScript)
+	_, err := podman.Run(ctx, "exec", "--user", "0", s.p.ShellName(), "sh", "-c", b.String())
+	return err
 }
 
 // mirrorScript lets the package manager work through the proxy, which
@@ -388,4 +412,167 @@ func Sandboxes(ctx context.Context) ([]SandboxInfo, error) {
 	}
 	slices.SortFunc(out, func(a, b SandboxInfo) int { return b.P.CreatedAt.Compare(a.P.CreatedAt) })
 	return out, nil
+}
+
+// AttachOptions are the inputs to AttachSandbox.
+type AttachOptions struct {
+	Remote string // an empty git repo; the push destination, fixed now
+	Branch string // default main
+	UI     UI
+}
+
+// maxAttach is the most a sandbox may hand over to become a first commit
+// (it's held in memory while camp builds the commit on the host).
+const maxAttach = 64 << 20
+
+// AttachSandbox gives a sandbox a remote, which makes it a project. Its
+// working files (/work/repo) are copied out the way `camp run` copies them
+// (regular files, checked names, never .git, never run) and become the
+// first commit in the host's bare repo; the push destination is fixed here,
+// as at `camp new`. Its container is replaced at the next `camp open`, which
+// also makes /work/repo a clone of that commit and keeps the files.
+func AttachSandbox(ctx context.Context, name string, o AttachOptions) (*project.Project, error) {
+	s, err := loadAny(name)
+	if err != nil {
+		return nil, err
+	}
+	p, ui := s.p, o.UI
+	if !p.Sandbox {
+		return nil, fmt.Errorf("%s is a project already, pushing to %s", name, p.Remote)
+	}
+	if o.Branch == "" {
+		o.Branch = "main"
+	}
+	if err := validate.RemoteURL(o.Remote); err != nil {
+		return nil, err
+	}
+	if err := validate.Branch(o.Branch); err != nil {
+		return nil, err
+	}
+	var files map[string]string
+	if err := run1(ui, "Checking that the remote is empty", func() error {
+		info, err := hostgit.Probe(ctx, o.Remote)
+		if err != nil {
+			return err
+		}
+		if info.Branches > 0 {
+			return fmt.Errorf("%s already has commits; attach needs an empty repo", o.Remote)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := run1(ui, "Copying the files out of "+name, func() (err error) { files, err = s.copyOut(ctx); return }); err != nil {
+		return nil, err
+	}
+	var total int
+	for _, b := range files {
+		total += len(b)
+	}
+	ui.Say(fmt.Sprintf("%d %s, %s, from %s:", len(files), plural(len(files), "file", "files"), sizeText(total), config.Workspace))
+	ui.Say(sanitize.String("  " + topLevel(files, 12)))
+	ui.Say("They become the first commit of " + sanitize.String(o.Remote) + " (branch " + o.Branch + "), shown for review before anything is pushed.")
+	ui.Say("Only /work stays: what you installed in the container itself is gone when `camp open " + name + "` replaces it.")
+	if ok, err := ui.Confirm("Attach "+name+" to that remote?", false); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, review.ErrCancelled
+	}
+	if err := p.Promote(ctx, o.Remote, o.Branch, files); err != nil {
+		return nil, err
+	}
+	s.stopAll(context.WithoutCancel(ctx))
+	return p, nil
+}
+
+// copyOut copies the sandbox's working files to the host and reads them.
+// Starting the container (not its proxy, so no way out) is all it needs.
+func (s *session) copyOut(ctx context.Context) (map[string]string, error) {
+	p := s.p
+	pid, err := podman.Pid(ctx, p.ShellName(), p.Name)
+	if err != nil {
+		return nil, err
+	}
+	if pid == 0 {
+		if _, err := podman.Run(ctx, "start", p.ShellName()); err != nil {
+			return nil, err
+		}
+		defer podman.Run(context.WithoutCancel(ctx), "stop", "--time", "5", p.ShellName())
+	}
+	y, err := openSync(p.SyncDir())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { y.Close(); os.RemoveAll(p.SyncDir()) }()
+	if err := y.connect(ctx, p.ShellName(), s.execUser()); err != nil {
+		return nil, err
+	}
+	if _, _, err := y.round(ctx, false); err != nil {
+		// Most likely camp isn't in the container yet.
+		if ierr := installInner(ctx, p.ShellName()); ierr != nil {
+			return nil, fmt.Errorf("put camp in the container: %w", ierr)
+		}
+		y.disconnect()
+		if err := y.connect(ctx, p.ShellName(), s.execUser()); err != nil {
+			return nil, err
+		}
+		if _, _, err := y.round(ctx, false); err != nil {
+			return nil, err
+		}
+	}
+	files := map[string]string{}
+	total := 0
+	err = fs.WalkDir(y.root.FS(), syncFiles, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		b, err := y.root.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if total += len(b); total > maxAttach {
+			return fmt.Errorf("more than %s of files; delete what the repo shouldn't have (build output, dependencies) and try again", sizeText(maxAttach))
+		}
+		files[strings.TrimPrefix(path, syncFiles+"/")] = string(b)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no files in %s to commit", config.Workspace)
+	}
+	return files, nil
+}
+
+// topLevel lists the first n top-level names in files, folders with a slash.
+func topLevel(files map[string]string, n int) string {
+	seen := map[string]bool{}
+	for f := range files {
+		top, _, nested := strings.Cut(f, "/")
+		if nested {
+			top += "/"
+		}
+		seen[top] = true
+	}
+	names := slices.Sorted(maps.Keys(seen))
+	more := ""
+	if len(names) > n {
+		more = fmt.Sprintf(", and %d more", len(names)-n)
+		names = names[:n]
+	}
+	return strings.Join(names, ", ") + more
+}
+
+func sizeText(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", n)
 }

@@ -181,7 +181,7 @@ func (r *runner) plan(ctx context.Context, ui UI) (*config.Plan, error) {
 
 // ours: the run config of the template camp itself wrote on the host.
 func (r *runner) ours(plan *config.Plan) bool {
-	if r.s.p.InitCommit == "" {
+	if r.s.p.InitCommit == "" || r.s.p.Adopt {
 		return false
 	}
 	files, err := r.s.p.InitialFiles()

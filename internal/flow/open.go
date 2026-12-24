@@ -148,6 +148,7 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 		s.runLifecycle(ctx, ui, "create", plan.Create)
 	}
 	s.runLifecycle(ctx, ui, "start", plan.Start)
+	s.offerInit(ctx, ui, o.Shell)
 	s.readyBanner(ctx, ui, o.Shell)
 	if !o.Shell {
 		return nil
@@ -450,6 +451,9 @@ func (s *session) readyBanner(ctx context.Context, ui UI, shell bool) {
 func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
 	p := s.p
 	if _, err := podman.Run(ctx, "exec", p.ShellName(), "test", "-e", config.Workspace); err == nil {
+		if p.AdoptPending {
+			return false, s.adoptWork(ctx)
+		}
 		return false, nil
 	}
 	if err := s.ownWork(ctx); err != nil {
@@ -469,18 +473,23 @@ func (s *session) cloneIfNeeded(ctx context.Context) (bool, error) {
 
 // ownWork gives the shell user the work volume.
 func (s *session) ownWork(ctx context.Context) error {
-	owner := ""
-	if u := s.execUser(); u != nil {
-		owner = u[1]
-	} else if hu := s.shellUser(); hu != nil {
-		owner = fmt.Sprintf("%d:%d", hu.UID, hu.GID)
-	}
+	owner := s.workOwner()
 	if owner != "" && podman.Supported("sudo") { // on Apptainer /work is already yours
 		if _, err := podman.Run(ctx, "exec", "--user", "0", s.p.ShellName(), "chown", owner, "/work"); err != nil {
 			return fmt.Errorf("give /work to %s: %w", owner, err)
 		}
 	}
 	return nil
+}
+
+// workOwner is who owns /work: the shell user ("" if root).
+func (s *session) workOwner() string {
+	if u := s.execUser(); u != nil {
+		return u[1]
+	} else if hu := s.shellUser(); hu != nil {
+		return fmt.Sprintf("%d:%d", hu.UID, hu.GID)
+	}
+	return ""
 }
 
 // summaryFile is where the dev shell finds the project summary. On
@@ -513,4 +522,68 @@ func (s *session) putSummary(ctx context.Context, ui UI, ref string, sum *hostgi
 	_, err := podman.RunInput(ctx, strings.NewReader(text), "exec", "-i", "--user", "0", s.p.ShellName(),
 		"sh", "-c", "mkdir -p "+dir+" && cat > "+f+" && chmod 644 "+f)
 	return err == nil
+}
+
+// offerInit offers the template's setup command (zig init, say) once, in
+// the dev container, in the project's folder. What it writes is ordinary
+// uncommitted work to review before it's pushed. Nothing is asked unless a
+// person is there, and the offer is made once whatever the answer.
+func (s *session) offerInit(ctx context.Context, ui UI, shell bool) {
+	cmd := s.p.InitCmd
+	if cmd == "" || !shell {
+		return
+	}
+	if ok, err := ui.Confirm("Run `"+sanitize.String(cmd)+"` to set up the project (the "+s.p.Template+" template)?", true); err != nil {
+		return // keep the offer for next time
+	} else if ok {
+		s.runLifecycle(ctx, ui, "setup", []config.Command{{Shell: cmd}})
+	}
+	s.p.InitCmd = ""
+	if err := s.p.Save(); err != nil {
+		review.WarnOn(ui, err.Error())
+	}
+}
+
+// adoptWork makes /work/repo, a promoted sandbox's folder, a clone of the
+// project's first commit without touching its files: git init, fetch from
+// staging, then a mixed reset (the index follows the commit; the files stay
+// as they are, and match it, since camp made the commit from them). Like
+// the clone, it runs git in the project container. Any .git a sandbox had
+// there is the container's own business: it's moved aside here, never read on
+// the host.
+func (s *session) adoptWork(ctx context.Context) error {
+	p := s.p
+	tok, err := p.Token()
+	if err != nil {
+		return err
+	}
+	url := staging.ContainerURL(p.StagingName(), tok)
+	git := func(args ...string) error {
+		a := append([]string{"exec", "--workdir", config.Workspace}, s.execUser()...)
+		a = append(a, p.ShellName(), "git")
+		_, err := podman.Run(ctx, append(a, args...)...)
+		return err
+	}
+	remote := "origin/" + p.Branch
+	steps := [][]string{
+		{"init", "--quiet", "--initial-branch", p.Branch},
+		{"remote", "add", "origin", url},
+		{"fetch", "--quiet", "origin"},
+		{"reset", "--quiet", remote},
+		{"branch", "--quiet", "--set-upstream-to", remote},
+	}
+	// A repo of the sandbox's own is kept under another name (its history is
+	// yours), where git no longer reads its config or hooks.
+	mv := append([]string{"exec", "--workdir", config.Workspace}, s.execUser()...)
+	mv = append(mv, p.ShellName(), "sh", "-c", `if [ -e .git ] || [ -L .git ]; then mv .git .git-from-sandbox; fi`)
+	if _, err := podman.Run(ctx, mv...); err != nil {
+		return fmt.Errorf("adopt %s: %w", config.Workspace, err)
+	}
+	for _, st := range steps {
+		if err := git(st...); err != nil {
+			return fmt.Errorf("adopt %s (git %s): %w", config.Workspace, st[0], err)
+		}
+	}
+	p.AdoptPending = false
+	return p.Save()
 }

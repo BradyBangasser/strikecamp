@@ -15,6 +15,7 @@ import (
 	"strikecamp/internal/host/project"
 	"strikecamp/internal/host/review"
 	"strikecamp/internal/host/templates"
+	"strikecamp/internal/sanitize"
 	"strikecamp/internal/validate"
 )
 
@@ -43,6 +44,11 @@ Flags fill in or skip prompts; with --remote or --create nothing is asked.`,
 				}
 			}
 			ctx := cmd.Context()
+			_, builtin := templates.Find(o.Template)
+			wizardMenu := o.Template == "" && o.Remote == "" && !g.create
+			if wizardMenu || (o.Template != "" && builtin != nil) {
+				loadTemplates(ctx) // the menu, or a key that isn't built in
+			}
 			if _, err := project.ExpandAllowStrict(o.Allow); err != nil {
 				return err
 			}
@@ -176,7 +182,7 @@ func create(ctx context.Context, o project.NewOptions, g ghOptions) (*project.Pr
 
 func templateHelp() string {
 	var b strings.Builder
-	for _, t := range templates.List {
+	for _, t := range templates.All() {
 		fmt.Fprintf(&b, "  %-8s %s\n", t.Key, t.Label)
 	}
 	return b.String()
@@ -188,4 +194,14 @@ func osFlagHelp() string {
 		keys[i] = o.Key
 	}
 	return "base image: " + strings.Join(keys, ", ") + " (default: your host's, else " + project.DefaultOS + ")"
+}
+
+// loadTemplates adds the templates fetched from the strikecamp repo (or
+// kept from last time) to the built-in ones.
+func loadTemplates(ctx context.Context) {
+	ts, err := templates.Load(ctx)
+	templates.Register(ts)
+	if err != nil {
+		fmt.Printf("     %s\n", term.Style().Dim("couldn't fetch the latest templates ("+sanitize.String(err.Error())+"); using "+fmt.Sprint(len(templates.All()))+" known"))
+	}
 }

@@ -26,20 +26,29 @@ func (s *session) shellUser() *project.HostUser {
 // setupUser gives the host user a home and passwordless sudo in the dev
 // container (idempotent; runs as the container's root).
 func (s *session) setupUser(ctx context.Context, u *project.HostUser) error {
-	if u == nil || !podman.Supported("sudo") { // Apptainer: you already, with a home of its own
+	script := userScript(u)
+	if script == "" { // Apptainer: you already, with a home of its own
 		return nil
 	}
-	script := fmt.Sprintf(`set -e
+	if _, err := podman.Run(ctx, "exec", "--user", "0", s.p.ShellName(), "sh", "-c", script); err != nil {
+		return fmt.Errorf("set up user %s: %w", u.Name, err)
+	}
+	return nil
+}
+
+// userScript is the root script that gives u a home and sudo ("" if there's
+// nothing to do).
+func userScript(u *project.HostUser) string {
+	if u == nil || !podman.Supported("sudo") {
+		return ""
+	}
+	return fmt.Sprintf(`set -e
 mkdir -p %[1]s && chown %[2]d:%[3]d %[1]s
 if [ -d /etc/sudoers.d ]; then
   echo '%[4]s ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/camp-user
   # sudo dnf install needs the proxy too: it's the only way out.
   echo 'Defaults env_keep += "HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy"' >> /etc/sudoers.d/camp-user && chmod 0440 /etc/sudoers.d/camp-user
 fi`, u.Home(), u.UID, u.GID, u.Name)
-	if _, err := podman.Run(ctx, "exec", "--user", "0", s.p.ShellName(), "sh", "-c", script); err != nil {
-		return fmt.Errorf("set up user %s: %w", u.Name, err)
-	}
-	return nil
 }
 
 // shellEnvKeys are the host variables the interactive shell gets, so it

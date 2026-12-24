@@ -84,7 +84,7 @@ func (s *session) approve(ctx context.Context, ui UI) error {
 	}
 	// camp's own first commit (a template) was made on the host, so it
 	// needs no review either.
-	trivial := s.trivial(plan) || (s.p.InitCommit != "" && rev == s.p.InitCommit)
+	trivial := s.trivial(plan) || (s.p.InitCommit != "" && !s.p.Adopt && rev == s.p.InitCommit)
 	if trivial {
 		pr.Done(nil)
 	} else {

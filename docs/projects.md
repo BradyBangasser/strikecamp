@@ -48,6 +48,22 @@ container, which takes minutes (later ones about a second). `ZIG_DEBUG_CMD=1
 zig build` that first time takes seconds instead; the template's `camp run`
 build does that.
 
+### Fetched templates and `init`
+
+More templates come from the strikecamp repo's `templates/` folder, fetched
+when you pick one (4 seconds at most; the last fetch is kept for offline).
+A new one is a folder there, no release: see `templates/README.md`. They are
+data only: files, packages per distro, presets, ports and an optional
+`init` command; no setup shell (a template that needs one stays built in),
+nothing under `.git/` or `.devcontainer/`, size limits. A fetched template
+never replaces a built-in one. What it writes is the first commit, reviewed
+like any commit.
+
+`init` (Zig's is `zig init`) is offered once, in the dev container and the
+project's folder, the first time you open the project: a yes runs it as
+you; what it writes is uncommitted work like any other. The command comes
+from the host's copy of the template, never from the container.
+
 Each but blank also has a `Containerfile` at the top, for `camp run`
 (`docs/run.md`); the ports are its. The rest of this section is about the
 dev container when it's the repo's (`camp env <name> repo`).
@@ -296,6 +312,20 @@ VS Code (`--code`, a yes after picking tools, or `camp code <name>` later) is
 remembered per sandbox. It runs in its own container, as for projects, on a
 fresh image with the same tools: it shares `/work` with the sandbox, but not
 packages you installed by hand or files elsewhere. Commands about a repo refuse it. Not on Apptainer.
+
+### Adding a remote later
+
+`camp sandbox attach <name> <git-url>` (or `--create`: a new private GitHub
+repo made with `gh`) turns a sandbox into a project. The remote must be
+empty and is fixed then, as with `camp new`. camp copies `/work/repo` out
+the way `camp run` does (regular files, checked names, never `.git`, never
+run; at most 64 MB), shows what it found, and asks. Those files become the
+project's first commit in the host's bare repo, reviewed before any push;
+nothing in that commit (a `.devcontainer`, a `Containerfile`) is trusted as
+camp's own. `camp open <name>` then replaces the container, which holds
+nothing of yours but what you installed by hand, and turns `/work/repo` into
+a clone of that commit, keeping the files. A `.git` the sandbox had is moved
+to `.git-from-sandbox`.
 
 ## Installing and uninstalling
 

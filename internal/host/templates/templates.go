@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"text/template"
 )
 
@@ -23,6 +25,10 @@ type Template struct {
 	Files    map[string]string // path -> text/template source
 	Setup    string            // shell run after the packages, for what distros lack
 	Run      string            // the root Containerfile after the toolchain (camp run)
+	// Init is a command (like "zig init") camp offers to run in the dev
+	// container once, in the project's folder, after the first open. Its
+	// files are the user's to review and commit like any other change.
+	Init string
 }
 
 // Vars fill in a template.
@@ -70,10 +76,9 @@ RUN --mount=type=cache,target=/root/.cache/zig --mount=type=cache,target=/app/.z
 CMD ["app"]
 `, Label: "Zig", Presets: []string{"zig"}, Setup: zigSetup,
 		Packages: map[string][]string{"dnf": {"curl", "xz"}, "apt": {"ca-certificates", "curl", "xz-utils"}, "pacman": {"curl", "xz"}},
+		Init:     "zig init",
 		Files: map[string]string{
-			"build.zig":    zigBuild,
-			"src/main.zig": zigMain,
-			".gitignore":   ".zig-cache/\nzig-out/\n",
+			".gitignore": ".zig-cache/\nzig-out/\n",
 		}},
 	{Key: "node", Run: `COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm npm install
@@ -119,50 +124,34 @@ ln -sf ../lib/zig/zig /usr/local/bin/zig
 rm /tmp/zig.tar.xz
 `
 
-const zigBuild = `const std = @import("std");
+var (
+	extraMu sync.Mutex
+	extra   []Template
+)
 
-pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
-
-    const exe = b.addExecutable(.{
-        .name = "{{.Name}}",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    b.installArtifact(exe);
-
-    const run = b.addRunArtifact(exe);
-    run.step.dependOn(b.getInstallStep());
-    b.step("run", "Build and run the program").dependOn(&run.step);
-
-    const tests = b.addTest(.{ .root_module = exe.root_module });
-    b.step("test", "Run the tests").dependOn(&b.addRunArtifact(tests).step);
-}
-`
-
-const zigMain = `const std = @import("std");
-
-const greeting = "Hello from {{.Name}}!";
-
-pub fn main(init: std.process.Init) !void {
-    var buffer: [1024]u8 = undefined;
-    var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
-    try stdout.interface.print("{s}\n", .{greeting});
-    try stdout.interface.flush();
+// Register adds fetched templates (see Load) to All. A key that's already
+// there, built in or registered, is kept as it was.
+func Register(ts []Template) {
+	extraMu.Lock()
+	defer extraMu.Unlock()
+	for _, t := range ts {
+		if !slices.ContainsFunc(List, func(b Template) bool { return b.Key == t.Key }) &&
+			!slices.ContainsFunc(extra, func(b Template) bool { return b.Key == t.Key }) {
+			extra = append(extra, t)
+		}
+	}
 }
 
-test "greeting" {
-    try std.testing.expect(std.mem.startsWith(u8, greeting, "Hello"));
+// All is the menu: the built-in templates, then the fetched ones.
+func All() []Template {
+	extraMu.Lock()
+	defer extraMu.Unlock()
+	return append(slices.Clone(List), extra...)
 }
-`
 
 // Find looks up a template by key.
 func Find(key string) (Template, error) {
-	for _, t := range List {
+	for _, t := range All() {
 		if t.Key == key {
 			return t, nil
 		}
@@ -172,8 +161,9 @@ func Find(key string) (Template, error) {
 
 // Keys lists the template keys.
 func Keys() string {
-	k := make([]string, len(List))
-	for i, t := range List {
+	all := All()
+	k := make([]string, len(all))
+	for i, t := range all {
 		k[i] = t.Key
 	}
 	return strings.Join(k, ", ")

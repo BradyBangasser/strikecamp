@@ -1,0 +1,2 @@
+COPY . .
+CMD ["ruby", "main.rb"]

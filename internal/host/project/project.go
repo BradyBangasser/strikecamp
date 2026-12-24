@@ -49,6 +49,17 @@ type Project struct {
 	// config needs no approval prompt).
 	Template   string `json:"template,omitempty"`
 	InitCommit string `json:"init_commit,omitempty"`
+	// InitCmd is the template's setup command (like "zig init"), offered
+	// once in the dev container after the first open. It comes from the
+	// host's copy of the template, never from the container.
+	InitCmd string `json:"init_cmd,omitempty"`
+	// Adopt: this was a sandbox, and InitCommit holds its files (copied out
+	// by camp). Unlike a template's, that commit is the container's
+	// content, so nothing in it is trusted as camp's own, ever.
+	Adopt bool `json:"adopt,omitempty"`
+	// AdoptPending: /work/repo is still the sandbox's folder; the next open
+	// makes it a clone of InitCommit, keeping the files.
+	AdoptPending bool `json:"adopt_pending,omitempty"`
 	// DeclinedPresets are languages (allowlist presets and their tools)
 	// the user said no to at open.
 	DeclinedPresets []string `json:"declined_presets,omitempty"`
@@ -77,8 +88,9 @@ type Project struct {
 	// starts with the shell even without your settings on the dotfiles list.
 	Code bool `json:"code,omitempty"`
 
-	dir     string
-	sidecar string
+	dir        string
+	sidecar    string
+	adoptFiles map[string]string // Promote's files, for the first commit
 }
 
 // EnvMine: the dev container is yours, whatever the repo's config says.
@@ -491,6 +503,9 @@ func (p *Project) RemoveAll() error { return os.RemoveAll(p.dir) }
 
 // InitialFiles are the first commit's files: the template's, rendered.
 func (p *Project) InitialFiles() (map[string]string, error) {
+	if p.adoptFiles != nil {
+		return p.adoptFiles, nil
+	}
 	key := p.Template
 	if key == "" {
 		key = templates.Blank
@@ -528,6 +543,9 @@ func (p *Project) initialCommit(ctx context.Context, g hostgit.Repo) error {
 		return err
 	}
 	p.InitCommit = strings.TrimSpace(commit)
+	if t, err := templates.Find(p.Template); err == nil && p.Template != templates.Blank {
+		p.InitCmd = t.Init
+	}
 	_, err = g.Local(ctx, "update-ref", hostgit.InitRefs+"heads/"+p.Branch, p.InitCommit)
 	return err
 }
