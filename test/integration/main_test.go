@@ -22,6 +22,7 @@ import (
 	"strikecamp/internal/flow"
 	"strikecamp/internal/host/podman"
 	"strikecamp/internal/host/project"
+	"strikecamp/internal/host/review"
 )
 
 var testRoot string
@@ -244,14 +245,16 @@ func (f *fixture) remoteHead(branch string) string {
 
 type approveFunc func(review, hash string) (bool, error)
 
-func (a approveFunc) Approve(review, hash string) (bool, error) { return a(review, hash) }
+func (a approveFunc) Approve(r *review.Report, hash string) (bool, error) {
+	return a(r.String(), hash)
+}
 
-func (s *scriptUI) Approve(review, hash string) (bool, error) {
-	s.reviews = append(s.reviews, review)
+func (s *scriptUI) Approve(r *review.Report, hash string) (bool, error) {
+	s.reviews = append(s.reviews, r.String())
 	if s.approve == nil {
 		return true, nil
 	}
-	return s.approve(review, hash), nil
+	return s.approve(r.String(), hash), nil
 }
 
 var approveAll = approveFunc(func(string, string) (bool, error) { return true, nil })

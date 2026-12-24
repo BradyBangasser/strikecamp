@@ -71,11 +71,11 @@ func (s *session) push(ctx context.Context, branch string, ap Approver) (_ *Push
 			return nil, fmt.Errorf("refusing: %s is not a fast-forward of the remote's %s (%s)", h[:12], branch, r[:12])
 		}
 	}
-	text, err := review.Text(ctx, g, review.Push{Remote: p.Remote, DefaultBranch: p.Branch, Branch: branch, RemoteHash: r, Hash: h})
+	report, err := review.Build(ctx, g, review.Push{Remote: p.Remote, DefaultBranch: p.Branch, Branch: branch, RemoteHash: r, Hash: h})
 	if err != nil {
 		return nil, err
 	}
-	ok, err := ap.Approve(text, h)
+	ok, err := ap.Approve(report, h)
 	if err != nil {
 		return nil, err
 	}

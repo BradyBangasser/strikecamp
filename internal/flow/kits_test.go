@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"strikecamp/internal/host/project"
+	"strikecamp/internal/host/review"
 	"strikecamp/internal/validate"
 )
 
@@ -53,9 +54,9 @@ func TestExtensionIDs(t *testing.T) {
 
 type confirmOnly struct{ answer bool }
 
-func (c confirmOnly) Approve(string, string) (bool, error) { return false, nil }
-func (c confirmOnly) Confirm(string, bool) (bool, error)   { return c.answer, nil }
-func (c confirmOnly) Say(string)                           {}
+func (c confirmOnly) Approve(*review.Report, string) (bool, error) { return false, nil }
+func (c confirmOnly) Confirm(string, bool) (bool, error)           { return c.answer, nil }
+func (c confirmOnly) Say(string)                                   {}
 
 func TestLeaveChoiceWithoutMenu(t *testing.T) {
 	// Without a terminal it's the old save question: no never discards.

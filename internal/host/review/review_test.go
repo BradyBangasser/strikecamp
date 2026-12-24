@@ -19,7 +19,7 @@ func TestTerminalApproveNeedsTheWord(t *testing.T) {
 	for in, want := range map[string]bool{"push\n": true, "PUSH\n": true, "pus\npush\n": true, "y\npush\n": true,
 		"\n": false, "n\npush\n": false, "pus\n\n": false} {
 		var out strings.Builder
-		ok, err := NewTerminal(strings.NewReader(in), &out).Approve("review", hash)
+		ok, err := NewTerminal(strings.NewReader(in), &out).Approve(&Report{Head: "review"}, hash)
 		if err != nil || ok != want {
 			t.Errorf("input %q: got %v %v", in, ok, err)
 		}

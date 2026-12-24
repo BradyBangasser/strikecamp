@@ -30,10 +30,30 @@ type Push struct {
 	Hash          string // the commit to push
 }
 
-// Text builds the review. Commits shown are everything the remote doesn't
+// Report is the review of one push. Every string in it is already
+// sanitized.
+type Report struct {
+	Branch string
+	Head   string // destination, commit and warnings
+	Log    string // full messages of the commits
+	Stat   string // git's --stat
+	Diff   string // the whole diff
+	Recap  string // short summary, shown next to the approval question
+	// Files splits Diff by file for the viewer, CI and config files first.
+	// It is nil if the diff couldn't be split: then only the whole review
+	// can be shown.
+	Files []File
+}
+
+// String is the whole review as one text.
+func (r *Report) String() string {
+	return r.Head + "\n== Commits ==\n" + r.Log + "\n== Files ==\n" + r.Stat + "\n== Diff ==\n" + r.Diff + r.Recap
+}
+
+// Build builds the review. Commits shown are everything the remote doesn't
 // have. The diff is against the remote branch or, for a new branch, its
 // merge base with the remote's default branch (else the empty tree).
-func Text(ctx context.Context, g hostgit.Repo, p Push) (string, error) {
+func Build(ctx context.Context, g hostgit.Repo, p Push) (*Report, error) {
 	base := p.RemoteHash
 	var b strings.Builder
 	fmt.Fprintf(&b, "Push to:  %s\nBranch:   %s\nCommit:   %s\n", sanitize.String(p.Remote), p.Branch, p.Hash)
@@ -41,7 +61,7 @@ func Text(ctx context.Context, g hostgit.Repo, p Push) (string, error) {
 		base = hostgit.EmptyTree
 		def, err := g.RevParse(ctx, hostgit.RemoteRefs+"heads/"+p.DefaultBranch)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if def != "" {
 			if mb, err := g.Local(ctx, "merge-base", def, p.Hash); err == nil && validate.IsHash(strings.TrimSpace(mb)) {
@@ -56,51 +76,68 @@ func Text(ctx context.Context, g hostgit.Repo, p Push) (string, error) {
 	} else {
 		fmt.Fprintf(&b, "Remote:   %s\n", base)
 	}
-	names, err := g.Local(ctx, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base, p.Hash)
-	if err != nil {
-		return "", err
+	diffArgs := func(extra ...string) []string {
+		args := append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}, extra...)
+		return append(args, base, p.Hash)
 	}
-	if ci := matching(names, CIPaths); len(ci) > 0 {
+	status, err := g.Local(ctx, diffArgs("--name-status", "-z")...)
+	if err != nil {
+		return nil, err
+	}
+	changed := parseStatus(status)
+	// Old names too: moving a workflow away changes CI as well.
+	var all []string
+	for _, f := range changed {
+		if f.old != "" {
+			all = append(all, f.old)
+		}
+		all = append(all, f.name)
+	}
+	ci := matching(strings.Join(all, "\x00"), CIPaths)
+	if len(ci) > 0 {
 		b.WriteString("\n!!! WARNING: CI WORKFLOW FILES CHANGED. These run on the git host with its secrets:\n")
 		for _, n := range ci {
-			fmt.Fprintf(&b, "!!!   %s\n", sanitize.String(n))
+			fmt.Fprintf(&b, "!!!   %s\n", oneLine(n))
 		}
 	}
-	if dc := matching(names, ConfigPaths); len(dc) > 0 {
+	if dc := matching(strings.Join(all, "\x00"), ConfigPaths); len(dc) > 0 {
 		b.WriteString("\n!!  Dev container config changed (you'll be asked to approve it at the next camp open):\n")
 		for _, n := range dc {
-			fmt.Fprintf(&b, "!!    %s\n", sanitize.String(n))
+			fmt.Fprintf(&b, "!!    %s\n", oneLine(n))
 		}
 	}
 	log, err := g.Local(ctx, "log", "--no-color", "--format=commit %H%nAuthor: %an <%ae>%n%n%w(0,4,4)%B",
 		p.Hash, "--not", "--glob="+hostgit.RemoteRefs+"*")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	stat, err := g.Local(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", base, p.Hash)
+	stat, err := g.Local(ctx, diffArgs("--stat")...)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	diff, err := g.Local(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv", base, p.Hash)
+	diff, err := g.Local(ctx, diffArgs()...)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	short, err := g.Local(ctx, "log", "--no-color", "--format=%h %s", p.Hash, "--not", "--glob="+hostgit.RemoteRefs+"*")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	total, err := g.Local(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--shortstat", base, p.Hash)
+	total, err := g.Local(ctx, diffArgs("--shortstat")...)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	b.WriteString("\n== Commits ==\n")
-	b.WriteString(sanitize.String(log))
-	b.WriteString("\n== Files ==\n")
-	b.WriteString(sanitize.String(stat))
-	b.WriteString("\n== Diff ==\n")
-	b.WriteString(sanitize.String(diff))
-	writeRecap(&b, p.Branch, sanitize.String(short), sanitize.String(total), matching(names, CIPaths))
-	return b.String(), nil
+	var recap strings.Builder
+	writeRecap(&recap, p.Branch, sanitize.String(short), sanitize.String(total), ci)
+	return &Report{
+		Branch: p.Branch,
+		Head:   b.String(),
+		Log:    sanitize.String(log),
+		Stat:   sanitize.String(stat),
+		Diff:   sanitize.String(diff),
+		Recap:  recap.String(),
+		Files:  splitFiles(changed, diff),
+	}, nil
 }
 
 // Limits of the recap, so it stays on one screen.
@@ -131,7 +168,7 @@ func writeRecap(b *strings.Builder, branch, short, total string, ci []string) {
 	if len(ci) > 0 {
 		b.WriteString("!!! CI WORKFLOW FILES CHANGED:\n")
 		for _, n := range ci {
-			fmt.Fprintf(b, "!!!   %s\n", sanitize.String(n))
+			fmt.Fprintf(b, "!!!   %s\n", oneLine(n))
 		}
 	}
 }

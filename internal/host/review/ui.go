@@ -10,10 +10,9 @@ import (
 	"strikecamp/internal/sanitize"
 )
 
-// Approver asks the user to approve pushing hash. The review text is
-// already sanitized.
+// Approver asks the user to approve pushing hash, reviewed as r.
 type Approver interface {
-	Approve(review string, hash string) (bool, error)
+	Approve(r *Report, hash string) (bool, error)
 }
 
 // UI is everything camp asks the user. Say's messages are sanitized by the
@@ -106,14 +105,28 @@ func (t *Terminal) Out() io.Writer { return t.out }
 // stray Enter or "y" can't approve.
 const approveWord = "push"
 
-// Approve prints the review and asks the user to type approveWord. A
-// mistype asks again; an empty line, n, no or q declines. hash is what
-// will be pushed; there is nothing of it to copy.
-func (t *Terminal) Approve(review, hash string) (bool, error) {
+// Approve shows the review and asks the user to type approveWord. A
+// mistype asks again. hash is what will be pushed; there is nothing of it
+// to copy. On a terminal the review is browsed file by file (viewer.go);
+// otherwise it is printed whole, and an empty line, n, no or q declines.
+func (t *Terminal) Approve(r *Report, hash string) (bool, error) {
 	defer t.Pause()()
-	fmt.Fprint(t.out, t.colorReview(review))
-	fmt.Fprintf(t.out, "\n%s To push commit %s as reviewed above, type %s (Enter cancels): ",
-		t.st.Cyan("›"), t.st.Yellow(hash[:min(len(hash), 7)]), t.st.Bold(approveWord))
+	if t.Interactive() && os.Getenv("TERM") != "dumb" && len(r.Files) > 0 {
+		return t.browse(r, hash)
+	}
+	fmt.Fprint(t.out, t.colorReview(r.String()))
+	ok, err := t.askPush(hash, "as reviewed above", "cancel")
+	if err == nil && !ok {
+		t.declined()
+	}
+	return ok, err
+}
+
+// askPush asks for approveWord; false means the user didn't give it. back
+// says what an empty line does.
+func (t *Terminal) askPush(hash, what, back string) (bool, error) {
+	fmt.Fprintf(t.out, "\n%s To push commit %s %s, type %s (Enter to %s): ",
+		t.st.Cyan("›"), t.st.Yellow(hash[:min(len(hash), 7)]), what, t.st.Bold(approveWord), back)
 	for {
 		l, err := t.line()
 		if err != nil {
@@ -123,11 +136,14 @@ func (t *Terminal) Approve(review, hash string) (bool, error) {
 		case approveWord:
 			return true, nil
 		case "", "n", "no", "q":
-			fmt.Fprintln(t.out, "  "+t.st.Yellow("Not approved; nothing pushed."))
 			return false, nil
 		}
-		fmt.Fprintf(t.out, "%s Type %s to push, or press Enter to cancel: ", t.st.Cyan("›"), t.st.Bold(approveWord))
+		fmt.Fprintf(t.out, "%s Type %s to push, or press Enter to %s: ", t.st.Cyan("›"), t.st.Bold(approveWord), back)
 	}
+}
+
+func (t *Terminal) declined() {
+	fmt.Fprintln(t.out, "  "+t.st.Yellow("Not approved; nothing pushed."))
 }
 
 // colorReview colors an already-sanitized review line by line.
