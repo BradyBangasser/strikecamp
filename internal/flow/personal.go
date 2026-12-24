@@ -317,8 +317,19 @@ func (s *session) personalImage(ctx context.Context, base string, detail func(st
 	}
 	user = strings.TrimSpace(user)
 	nvim, nvimKey := nvimSeed(pkgs)
+	var mason []string
+	nvimAllow := nvimHosts
 	if nvim != nil {
 		pkgs = append(pkgs, nvimTools...)
+		if cfg, err := ConfigDir(); err == nil {
+			if mason, err = readMason(MasonPath(cfg)); err != nil {
+				return base, pkgs, nil, false, err
+			}
+		}
+		if len(mason) > 0 {
+			nvimKey += "\x00mason\x00" + strings.Join(mason, " ")
+			nvimAllow = slices.Concat(nvimHosts, masonHosts)
+		}
 	}
 	specs, hosts := buildSpecs(pkgs)
 	if vscode {
@@ -337,8 +348,8 @@ func (s *session) personalImage(ctx context.Context, base string, detail func(st
 			body: "RUN " + string(vrun) + "\n", vscode: true})
 	}
 	if nvim != nil {
-		nrun, _ := json.Marshal([]string{"sh", "-c", nvimScript})
-		stages = append(stages, stage{name: "nvim plugins", key: nvimKey, allow: nvimHosts,
+		nrun, _ := json.Marshal([]string{"sh", "-c", nvimScriptFor(mason)})
+		stages = append(stages, stage{name: "nvim plugins", key: nvimKey, allow: nvimAllow,
 			body:  "COPY " + nvimTarName + " /tmp/" + nvimTarName + "\nRUN " + string(nrun) + "\n",
 			files: map[string][]byte{nvimTarName: nvim}})
 	}

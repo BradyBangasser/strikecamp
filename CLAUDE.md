@@ -66,7 +66,7 @@ No app secrets in containers.
    443/80). No direct IP or DNS route. Only the proxy joins the egress network.
    The personal package layer builds through its own short-lived proxy that
    allows only fixed hosts: package mirrors, plus GitHub when it installs
-   starship or your lazy.nvim plugins, plus VS Code's download host when
+   starship or your lazy.nvim plugins (and, only if you list Mason packages in `~/.config/strikecamp/mason`, Mason's registry and package hosts: npm, PyPI, crates.io, Go proxy, RubyGems), plus VS Code's download host when
    it installs VS Code (all release downloads pinned by SHA-256). A
    project's tools (`camp tools`) build the same way, through a proxy
    that allows only the package mirrors, plus an AI agent's release host

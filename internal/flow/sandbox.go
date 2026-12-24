@@ -110,7 +110,9 @@ func Sandbox(ctx context.Context, o SandboxOptions) (string, error) {
 	bg := context.WithoutCancel(ctx)
 	for {
 		closeCode := s.openCodeWindow(ctx, ui, OpenOptions{Code: s.p.Code})
-		if err := s.attach(ctx, ui, closeCode); err != nil {
+		stopInner := ServeInner(ctx, s.p.Name, s.p.ShellName())
+		err := s.attach(ctx, ui, func() { closeCode(); stopInner() })
+		if err != nil {
 			return o.Name, err
 		}
 		header(ui, "🏖", "Leaving "+o.Name)

@@ -237,9 +237,18 @@ at open, `~/.local/share/nvim/lazy` and `site` link to it (writable in
 that container, so `:Lazy update` works there). The layer is rebuilt
 when the config or lockfile changes.
 
-Left out: Mason's tools (language servers come with the project's
+Mason's tools: list packages in `~/.config/strikecamp/mason` (one per
+line, `name` or `name@version`, `#` comments), e.g. `lua-language-server`,
+and the same build runs `MasonInstall` for them, headless, after the
+plugins. Only when the list is non-empty, the build's proxy also allows
+Mason's hosts (api.github.com, raw.githubusercontent.com, npm, PyPI,
+crates.io, the Go proxy, RubyGems). Packages that build from source need
+their toolchain in your packages list (npm, python, cargo...); one that
+fails is reported at the end of the build. `~/.local/share/nvim/mason`
+links to the result at open. Left out of the image build otherwise: Mason's tools (language servers come with the project's
 toolchain; Mason in the container reaches out only if the allowlist lets
-it), and parsers a config asks for only at runtime (LazyVim's Rust extra
+it: `camp allow <name> mason` adds the hosts Mason's registry and packages
+use; `:MasonInstall` then works in the container), and parsers a config asks for only at runtime (LazyVim's Rust extra
 adds `ron` when you open a Rust file). `STRIKECAMP_NVIM_PLUGINS=off`
 skips the step.
 

@@ -30,6 +30,10 @@ var Presets = []Preset{
 	{"java", "Java: Maven Central and Gradle", []string{"repo.maven.apache.org", "repo1.maven.org", "services.gradle.org", "plugins.gradle.org", "downloads.gradle.org"}, []string{"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}},
 	{"dotnet", ".NET: NuGet", []string{"api.nuget.org", "globalcdn.nuget.org"}, []string{"global.json", "nuget.config", "NuGet.config"}},
 	{"github", "GitHub: git dependencies and release downloads", []string{"github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "raw.githubusercontent.com"}, nil},
+	// Mason (mason.nvim) installs language servers, formatters and linters
+	// from the registry's GitHub releases and from each package's own
+	// ecosystem (npm, PyPI, crates, Go, RubyGems).
+	{"mason", "Mason (Neovim): registry, GitHub releases and package ecosystems", []string{"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "raw.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "index.crates.io", "static.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "index.rubygems.org"}, nil},
 	// The agents' own services. Copilot signs in and downloads at GitHub.
 	{"claude", "Claude Code", []string{"api.anthropic.com", "claude.ai", "claude.com", "platform.claude.com", "downloads.claude.ai"}, nil},
 	{"copilot", "GitHub Copilot", []string{"github.com", "api.github.com", "*.githubcopilot.com", "release-assets.githubusercontent.com"}, nil},
