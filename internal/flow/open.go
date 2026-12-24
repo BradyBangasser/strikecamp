@@ -161,6 +161,7 @@ func Open(ctx context.Context, name string, o OpenOptions) error {
 
 	header(ui, "⛺", "Leaving "+p.Name)
 	s.offerExtensions(ctx, ui)
+	s.sayUnsaved(ctx, ui)
 	switch choice, err := leaveChoice(ui, p.Name); {
 	case err != nil:
 		return err
@@ -269,6 +270,22 @@ func leaveChoice(ui UI, name string) (int, error) {
 		return leaveSave, err
 	}
 	return leaveKeep, nil
+}
+
+// sayUnsaved shows what isn't on the remote, above the leave menu.
+func (s *session) sayUnsaved(ctx context.Context, ui UI) {
+	u, err := s.unsaved(ctx)
+	if err != nil {
+		review.WarnOn(ui, "couldn't check for unsaved work")
+		return
+	}
+	lines := u.lines()
+	if lines == nil {
+		info(ui, "no unsaved work: everything here is on the remote")
+	}
+	for _, l := range lines {
+		review.WarnOn(ui, l)
+	}
 }
 
 // shellQuick is how soon an exit counts as the shell failing to start.
@@ -406,10 +423,17 @@ func (s *session) readyBanner(ctx context.Context, ui UI, shell bool) {
 		}
 		// With a shell, all of it goes into the container, which prints it
 		// on the cleared screen as the shell starts.
-		if shell && s.putSummary(ctx, ui, ref, sum, lines) {
+		var warn []string
+		if u, err := s.unsaved(ctx); err == nil {
+			warn = u.lines()
+		}
+		if shell && s.putSummary(ctx, ui, ref, sum, lines, warn) {
 			return
 		}
 		r.Ready(s.p.Name+" is ready", ref, sum, lines)
+		for _, l := range warn {
+			review.WarnOn(ui, l)
+		}
 		return
 	}
 	if b, ok := ui.(interface {
@@ -472,7 +496,7 @@ func summaryPath() string {
 
 // putSummary writes the summary, rendered for the user's terminal, into
 // the dev container for the shell to print. It reports success.
-func (s *session) putSummary(ctx context.Context, ui UI, ref string, sum *hostgit.Summary, lines []string) bool {
+func (s *session) putSummary(ctx context.Context, ui UI, ref string, sum *hostgit.Summary, lines, warn []string) bool {
 	st, width := review.Style{}, 80
 	if t, ok := ui.(interface {
 		Style() review.Style
@@ -480,7 +504,7 @@ func (s *session) putSummary(ctx context.Context, ui UI, ref string, sum *hostgi
 	}); ok {
 		st, width = t.Style(), t.Width()
 	}
-	text := review.RenderSummary(st, width, s.p.Name, ref, sum, lines)
+	text := review.RenderSummary(st, width, s.p.Name, ref, sum, lines, warn)
 	f := summaryPath()
 	dir := path.Dir(summaryFile)
 	if f != summaryFile {

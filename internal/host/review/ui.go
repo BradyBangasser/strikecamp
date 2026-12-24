@@ -102,21 +102,32 @@ func (t *Terminal) emph(s string) string { return t.st.Rich(s, Plain) }
 // Out is where the terminal writes.
 func (t *Terminal) Out() io.Writer { return t.out }
 
-// Approve prints the review and asks for the first 12 characters of the hash.
+// approveWord is what the user types to approve a push. A whole word, so a
+// stray Enter or "y" can't approve.
+const approveWord = "push"
+
+// Approve prints the review and asks the user to type approveWord. A
+// mistype asks again; an empty line, n, no or q declines. hash is what
+// will be pushed; there is nothing of it to copy.
 func (t *Terminal) Approve(review, hash string) (bool, error) {
 	defer t.Pause()()
 	fmt.Fprint(t.out, t.colorReview(review))
-	fmt.Fprintf(t.out, "\n%s To push, type the first 12 characters of the commit hash (%s...): ",
-		t.st.Cyan("›"), t.st.Bold(hash[:4]))
-	l, err := t.line()
-	if err != nil {
-		return false, err
+	fmt.Fprintf(t.out, "\n%s To push commit %s as reviewed above, type %s (Enter cancels): ",
+		t.st.Cyan("›"), t.st.Yellow(hash[:min(len(hash), 7)]), t.st.Bold(approveWord))
+	for {
+		l, err := t.line()
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(l) {
+		case approveWord:
+			return true, nil
+		case "", "n", "no", "q":
+			fmt.Fprintln(t.out, "  "+t.st.Yellow("Not approved; nothing pushed."))
+			return false, nil
+		}
+		fmt.Fprintf(t.out, "%s Type %s to push, or press Enter to cancel: ", t.st.Cyan("›"), t.st.Bold(approveWord))
 	}
-	ok := strings.EqualFold(l, hash[:12])
-	if !ok {
-		fmt.Fprintln(t.out, "  "+t.st.Yellow("Not approved; nothing pushed."))
-	}
-	return ok, nil
 }
 
 // colorReview colors an already-sanitized review line by line.

@@ -14,9 +14,10 @@ func TestCIChanges(t *testing.T) {
 	}
 }
 
-func TestTerminalApproveNeedsHashPrefix(t *testing.T) {
+func TestTerminalApproveNeedsTheWord(t *testing.T) {
 	hash := "0123456789abcdef0123456789abcdef01234567"
-	for in, want := range map[string]bool{"0123456789AB\n": true, "y\n": false, "0123456789a\n": false, "\n": false} {
+	for in, want := range map[string]bool{"push\n": true, "PUSH\n": true, "pus\npush\n": true, "y\npush\n": true,
+		"\n": false, "n\npush\n": false, "pus\n\n": false} {
 		var out strings.Builder
 		ok, err := NewTerminal(strings.NewReader(in), &out).Approve("review", hash)
 		if err != nil || ok != want {

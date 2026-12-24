@@ -39,8 +39,9 @@ func (t *Terminal) Ready(title, ref string, s *hostgit.Summary, lines []string) 
 
 // RenderSummary is what the dev shell prints when it starts, on a cleared
 // screen: a title line, the summary (if any), then lines (ports, VS Code,
-// how to leave), styled with st and fit to width.
-func RenderSummary(st Style, width int, title, ref string, s *hostgit.Summary, lines []string) string {
+// how to leave), styled with st and fit to width. warn (unsaved work) comes
+// last, next to the prompt, highlighted.
+func RenderSummary(st Style, width int, title, ref string, s *hostgit.Summary, lines, warn []string) string {
 	var b strings.Builder
 	head := "  " + st.Green("●") + " " + st.Bold(sanitize.String(title))
 	if ref != "" {
@@ -58,6 +59,17 @@ func RenderSummary(st Style, width int, title, ref string, s *hostgit.Summary, l
 	}
 	for _, l := range lines {
 		b.WriteString("  " + bar + " " + st.richClip(sanitize.String(l), DimCode, width-4) + "\n")
+	}
+	if len(warn) > 0 {
+		b.WriteString("\n")
+	}
+	for i, l := range warn {
+		l = clip(sanitize.String(l), width-4)
+		if i == 0 {
+			b.WriteString("  " + st.BoldYellow("! "+l) + "\n")
+		} else {
+			b.WriteString("    " + st.Yellow(l) + "\n")
+		}
 	}
 	return b.String()
 }

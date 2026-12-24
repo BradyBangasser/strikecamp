@@ -316,7 +316,7 @@ func (s *session) sandboxBanner(ctx context.Context, ui UI) {
 	lines = append(lines, "add packages with `"+install+"`",
 		"on your computer, `camp allow "+s.p.Name+" <domain>` lets it reach more",
 		"exit the shell to add tools, save or delete it")
-	s.putSummary(ctx, ui, "sandbox", nil, lines)
+	s.putSummary(ctx, ui, "sandbox", nil, lines, nil)
 }
 
 const (

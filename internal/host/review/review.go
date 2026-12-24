@@ -85,13 +85,55 @@ func Text(ctx context.Context, g hostgit.Repo, p Push) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	short, err := g.Local(ctx, "log", "--no-color", "--format=%h %s", p.Hash, "--not", "--glob="+hostgit.RemoteRefs+"*")
+	if err != nil {
+		return "", err
+	}
+	total, err := g.Local(ctx, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--shortstat", base, p.Hash)
+	if err != nil {
+		return "", err
+	}
 	b.WriteString("\n== Commits ==\n")
 	b.WriteString(sanitize.String(log))
 	b.WriteString("\n== Files ==\n")
 	b.WriteString(sanitize.String(stat))
 	b.WriteString("\n== Diff ==\n")
 	b.WriteString(sanitize.String(diff))
+	writeRecap(&b, p.Branch, sanitize.String(short), sanitize.String(total), matching(names, CIPaths))
 	return b.String(), nil
+}
+
+// Limits of the recap, so it stays on one screen.
+const (
+	recapCommits = 10
+	recapWidth   = 76
+)
+
+// writeRecap ends the review with what matters most, next to the approval
+// question: a long diff scrolls the top away. short is "<hash> <subject>"
+// lines, total is git's --shortstat line; both are already sanitized.
+func writeRecap(b *strings.Builder, branch, short, total string, ci []string) {
+	var commits []string
+	if s := strings.TrimSpace(short); s != "" {
+		commits = strings.Split(s, "\n")
+	}
+	fmt.Fprintf(b, "\n== Summary: %d %s to %s ==\n", len(commits), plural(len(commits), "commit", "commits"), branch)
+	for i, c := range commits {
+		if i == recapCommits {
+			fmt.Fprintf(b, "  ... and %d more (listed above)\n", len(commits)-i)
+			break
+		}
+		fmt.Fprintf(b, "  %s\n", clip(c, recapWidth))
+	}
+	if t := strings.TrimSpace(total); t != "" {
+		fmt.Fprintf(b, "  %s\n", t)
+	}
+	if len(ci) > 0 {
+		b.WriteString("!!! CI WORKFLOW FILES CHANGED:\n")
+		for _, n := range ci {
+			fmt.Fprintf(b, "!!!   %s\n", sanitize.String(n))
+		}
+	}
 }
 
 // matching picks file names under any of paths out of NUL-separated names.

@@ -42,7 +42,7 @@ func TestCommandsAreBoldEverywhere(t *testing.T) {
 		"ready":   func(t *Terminal) { t.Ready("t", "", nil, []string{msg}) },
 		"confirm": func(t *Terminal) { t.Confirm(msg, true) },
 		"step":    func(t *Terminal) { t.Step("s").DoneWith(msg, nil) },
-		"summary": func(t *Terminal) { t.write(RenderSummary(st, 80, "t", "", nil, []string{msg})) },
+		"summary": func(t *Terminal) { t.write(RenderSummary(st, 80, "t", "", nil, []string{msg}, nil)) },
 	} {
 		var b bytes.Buffer
 		term := NewTerminal(strings.NewReader("\n"), &b)

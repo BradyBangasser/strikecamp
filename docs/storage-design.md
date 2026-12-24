@@ -40,7 +40,7 @@ project container ──git push (token)──▶ staging server ──fetch, fs
   an env-supplied header, not argv.
 - **Push:** fetch staging, fetch the real remote, refuse a non-fast-forward,
   show the sanitized log/stat/diff with CI files flagged, ask the user to type
-  the first 12 characters of the hash, then
+  the word `push`, then
   `git push --force-with-lease=refs/heads/B:<reviewed> <remote> <hash>:refs/heads/B`,
   and confirm with `ls-remote`.
 
